@@ -4,8 +4,17 @@ import Foundation
 /// This is a strict, intentionally incomplete compatibility profile: denial is safer than guessing.
 public enum ProfileSafety {
     public static func validateForConnection(_ content: String) throws -> ValidatedProfile {
-        let profile = try validate(content)
+        let profile = try validateRuntime(content)
         try ServerIdentityPolicy.validate(profile)
+        _ = try profile.engineText()
+        return profile
+    }
+
+    static func validateRuntime(_ content: String) throws -> ValidatedProfile {
+        let profile = try validate(content, requireTrustMaterial: false, forStartup: true)
+        let missing = profile.missingMaterials
+        if !missing.isEmpty { throw ProfileMaterialError.required(missing) }
+        if let error = profile.authenticationError { throw error }
         return profile
     }
     private static let allowed: Set<String> = [
@@ -20,25 +29,59 @@ public enum ProfileSafety {
         "remote-random-hostname", "topology", "pull", "allow-compression", "static-challenge",
         "redirect-gateway", "route", "route-ipv6", "dhcp-option", "dns", "ifconfig-ipv6"
     ]
-    private static let inlineTags: Set<String> = [
-        "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "pkcs12"
+    private static let clientProtocols: Set<String> = [
+        "udp", "udp4", "udp6", "tcp", "tcp4", "tcp6", "tcp-client", "tcp4-client", "tcp6-client"
     ]
 
     public static func validate(_ content: String) throws -> ValidatedProfile {
+        try validate(content, requireTrustMaterial: true)
+    }
+
+    static func lines(_ content: String) -> [String] {
+        var text = content
+        if text.first == "\u{FEFF}" { text.removeFirst() }
+        return text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
+    }
+
+    static func validate(_ content: String, requireTrustMaterial: Bool, forStartup: Bool = false) throws -> ValidatedProfile {
         guard content.utf8.count <= 2_000_000 else { throw ProfileValidationError.tooLarge }
-        var openTag: String?
+        var openMaterial: ProfileMaterialRequirement?
+        var materialBody: [String] = []
+        var materials: [ProfileMaterialRequirement.Kind: [ProfileMaterialRequirement]] = [:]
+        var unusableMaterials: [ProfileMaterialRequirement] = []
+        var pulls = false
+        var tlsClient = false
         var endpoints: [String] = []
         var requestsCredentials = false
-        var hasEmbeddedCA = false
         var sanitized: [String] = []
-        for (offset, raw) in content.components(separatedBy: .newlines).enumerated() {
+        let rows = lines(content)
+        let directedTLSAuth = forStartup && content.contains("tls-auth") && ProfileMaterializer.usesTLSAuthDirection(rows)
+        for (offset, raw) in rows.enumerated() {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.contains("\0") && !line.contains("\r") else {
                 throw ProfileValidationError.invalidLine(offset + 1)
             }
-            if let tag = openTag {
-                if line == "</\(tag)>" { openTag = nil }
-                sanitized.append(raw)
+            if let material = openMaterial {
+                let closing = "</\(material.kind.rawValue)>"
+                if ProfileInlineTag.matches(line, tag: closing) {
+                    let body = materialBody.joined(separator: "\n")
+                    if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        unusableMaterials.append(material)
+                    } else if forStartup, let problem = ProfileMaterializer.formatProblem(body, kind: material.kind, directedTLSAuth: directedTLSAuth) {
+                        unusableMaterials.append(.init(kind: material.kind, line: material.line, problem: problem))
+                    }
+                    materialBody.removeAll()
+                    openMaterial = nil
+                    sanitized.append(line == closing ? raw : closing)
+                } else {
+                    // OpenVPN accepts a close-tag prefix in inline data.
+                    guard !line.hasPrefix(closing), raw.utf8.count < 255 || !line.contains(closing) else {
+                        throw ProfileValidationError.invalidLine(offset + 1)
+                    }
+                    materialBody.append(raw)
+                    sanitized.append(raw)
+                }
                 continue
             }
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") {
@@ -46,13 +89,14 @@ public enum ProfileSafety {
                 continue
             }
             if line.hasPrefix("<") {
-                let name = String(line.dropFirst().dropLast())
-                guard line.hasSuffix(">"), inlineTags.contains(name) else {
+                guard let kind = ProfileInlineTag.opening(line) else {
                     throw ProfileValidationError.unsupported(offset + 1, line)
                 }
-                if name == "ca" { hasEmbeddedCA = true }
-                openTag = name
-                sanitized.append(raw)
+                let material = ProfileMaterialRequirement(kind: kind, line: offset + 1)
+                materials[kind, default: []].append(material)
+                openMaterial = material
+                let tag = "<\(kind.rawValue)>"
+                sanitized.append(line == tag ? raw : tag)
                 continue
             }
             // Remove comments only after validating the directive itself.
@@ -72,6 +116,30 @@ public enum ProfileSafety {
                 throw ProfileValidationError.unsupported(offset + 1, line)
             }
             switch cmd {
+            case "client", "tls-client", "pull":
+                guard tokens.count == 1 else { throw ProfileValidationError.invalidLine(offset + 1) }
+                pulls = pulls || cmd != "tls-client"
+                tlsClient = tlsClient || cmd != "pull"
+            case "proto" where forStartup:
+                guard tokens.count == 2, clientProtocols.contains(tokens[1]) else {
+                    throw ProfileValidationError.invalidLine(offset + 1)
+                }
+            case "key-direction" where forStartup:
+                guard tokens.count == 2, ["0", "1"].contains(tokens[1]) else {
+                    throw ProfileValidationError.invalidLine(offset + 1)
+                }
+            case "tls-version-min" where forStartup:
+                let knownVersion = tokens.count == 2 && ["1.0", "1.1", "1.2", "1.3"].contains(tokens[1])
+                let fallback = tokens.count == 3 && tokens[2] == "or-highest"
+                guard knownVersion || fallback else { throw ProfileValidationError.invalidLine(offset + 1) }
+            case "auth-retry" where forStartup:
+                guard tokens.count == 2, ["interact", "nointeract", "none"].contains(tokens[1]) else {
+                    throw ProfileValidationError.invalidLine(offset + 1)
+                }
+            case "topology" where forStartup:
+                guard tokens.count == 2, ["net30", "p2p", "subnet"].contains(tokens[1]) else {
+                    throw ProfileValidationError.invalidLine(offset + 1)
+                }
             case "server-poll-timeout":
                 guard tokens.count == 2, let seconds = UInt32(tokens[1]), (1...3600).contains(seconds) else {
                     throw ProfileValidationError.invalidLine(offset + 1)
@@ -93,12 +161,15 @@ public enum ProfileSafety {
                     }
                 }
                 if tokens.count == 4 {
-                    guard ["udp", "udp4", "udp6", "tcp", "tcp4", "tcp6", "tcp-client", "tcp4-client", "tcp6-client"].contains(tokens[3]) else {
+                    guard clientProtocols.contains(tokens[3]) else {
                         throw ProfileValidationError.invalidLine(offset + 1)
                     }
                 }
                 endpoints.append(host)
             case "auth-user-pass":
+                if tokens == ["auth-user-pass", "username-only"] {
+                    throw ProfileValidationError.unsupported(offset + 1, "auth-user-pass username-only")
+                }
                 guard tokens.count == 1 else { throw ProfileValidationError.unsupported(offset + 1, line) }
                 requestsCredentials = true
             case "dev-type":
@@ -134,12 +205,27 @@ public enum ProfileSafety {
             }
             sanitized.append(raw)
         }
-        guard openTag == nil else { throw ProfileValidationError.unterminatedBlock }
+        guard openMaterial == nil else { throw ProfileValidationError.unterminatedBlock }
         guard !endpoints.isEmpty else { throw ProfileValidationError.missingRemote }
-        // External CA/key/cert paths deliberately disallowed. Inline CA is required in V1.
-        guard hasEmbeddedCA else { throw ProfileValidationError.missingInlineCA }
-        return ValidatedProfile(text: sanitized.joined(separator: "\n"),
-                                remoteHosts: endpoints, requestsCredentials: requestsCredentials)
+        if forStartup && !tlsClient { throw ProfileValidationError.missingClientTLS }
+        let hasBundle = materials[.pkcs12] != nil
+        let hasCA = materials[.ca] != nil
+        if requireTrustMaterial && !hasCA && !hasBundle { throw ProfileValidationError.missingInlineCA }
+        let hasCert = materials[.cert] != nil, hasKey = materials[.key] != nil
+        var missing = unusableMaterials
+        if !hasCA && !hasBundle { missing.append(.init(kind: .ca)) }
+        if !hasBundle {
+            let needsPair = hasCert || hasKey || (tlsClient && !pulls)
+            if needsPair && !hasCert { missing.append(.init(kind: .cert)) }
+            if needsPair && !hasKey { missing.append(.init(kind: .key)) }
+        }
+        let authenticationError: ProfileMaterialError?
+        if hasBundle && (hasCert || hasKey) { authenticationError = .conflictingIdentity }
+        else if !hasBundle && !hasCert && !hasKey && !requestsCredentials && !(tlsClient && !pulls) {
+            authenticationError = .missingAuthentication
+        } else { authenticationError = nil }
+        return ValidatedProfile(text: sanitized.joined(separator: "\n"), remoteHosts: endpoints,
+            requestsCredentials: requestsCredentials, missingMaterials: missing, authenticationError: authenticationError)
     }
     private static func isSafeHost(_ value: String) -> Bool {
         guard !value.isEmpty, value.utf8.count < 254 else { return false }
@@ -152,15 +238,29 @@ public struct ValidatedProfile: Sendable {
     public let text: String
     public let remoteHosts: [String]
     public let requestsCredentials: Bool
+    let missingMaterials: [ProfileMaterialRequirement]
+    let authenticationError: ProfileMaterialError?
+    public func engineText() throws -> String {
+        let normalized = ProfileMaterializer.normalizeBundles(text)
+        guard normalized.utf8.count <= 2_000_000 else { throw ProfileValidationError.tooLarge }
+        return normalized
+    }
 }
-public enum ProfileValidationError: Error, Equatable, LocalizedError {
-    case unsupported(Int, String), invalidLine(Int), missingRemote, missingInlineCA, unterminatedBlock, tooLarge
+public enum ProfileValidationError: Error, Equatable, LocalizedError, Sendable {
+    case unsupported(Int, String), invalidLine(Int), missingRemote, missingClientTLS, missingInlineCA, unterminatedBlock, tooLarge
     public var errorDescription: String? {
         switch self {
-        case .unsupported(let line, _): return L10n.format("Unsupported OpenVPN directive on line {0}.", [String(describing: line)])
+        case .unsupported(let line, let row):
+            let option = (try? OpenVPNOptionLexer.tokens(row))?.first ?? ""
+            if row == "auth-user-pass username-only" || option.range(of: #"^[a-z][a-z0-9-]{0,39}$"#, options: .regularExpression) != nil {
+                let display = row == "auth-user-pass username-only" ? row : option
+                return L10n.format("第 {0} 行暂不支持 OpenVPN 指令 {1}。", [String(line), display])
+            }
+            return L10n.format("Unsupported OpenVPN directive on line {0}.", [String(line)])
         case .invalidLine(let line): return L10n.format("Invalid OpenVPN option on line {0}.", [String(describing: line)])
         case .missingRemote: return L10n.text("No remote VPN server configured.")
-        case .missingInlineCA: return L10n.text("This engine currently requires an inline <ca> certificate.")
+        case .missingClientTLS: return L10n.text("配置缺少客户端 TLS 模式，请检查 client 或 tls-client 指令。")
+        case .missingInlineCA: return L10n.text("配置需要 CA 证书或包含 CA 的 PKCS#12。")
         case .unterminatedBlock: return L10n.text("Unterminated inline certificate/key block.")
         case .tooLarge: return L10n.text("OpenVPN configuration exceeds size limit.")
         }

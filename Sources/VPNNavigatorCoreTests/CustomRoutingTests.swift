@@ -119,7 +119,7 @@ final class CustomRoutingTests: XCTestCase {
         XCTAssertThrowsError(try LeakGuardPolicy(physical: "en0", endpoint: "8.8.8.8", port: 1194, transport: .udp, local: local, country: [], managedDirect: [IPv4CIDR("127.0.0.0/8")]))
     }
     func testStaticPreviewUsesCustomRoutesButPortableExportDoesNotEmbedPolicy() throws {
-        let config = "client\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>\n"
+        let config = "client\nremote fixture.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass\n"
         let custom = try CustomRuleSet([rule("9.9.9.9", .direct)])
         let preview = try ProfileExport.render(runtime: config, kind: .routePreview, mode: .fullVPN, rules: nil, custom: custom)
         XCTAssertTrue(String(decoding: preview, as: UTF8.self).contains("route 9.9.9.9 255.255.255.255 net_gateway"))
@@ -131,7 +131,7 @@ final class CustomRoutingTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let source = root.appendingPathComponent("fixture.ovpn")
-        try "client\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>".write(to: source, atomically: true, encoding: .utf8)
+        try "client\nremote fixture.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass".write(to: source, atomically: true, encoding: .utf8)
         let folder = root.appendingPathComponent("profiles"), store = ProfileStore(root: root.appendingPathComponent("profiles"))
         var profile = try await store.importProfile(from: source)
         var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any]); legacy.removeValue(forKey: "customRules")

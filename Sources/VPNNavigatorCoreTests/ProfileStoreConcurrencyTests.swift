@@ -8,7 +8,7 @@ final class ProfileStoreConcurrencyTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("fixture.ovpn")
-        try "client\ndev tun\nremote fixture.example\nremote-cert-tls server\n<ca>\nTEST_CA\n</ca>\n".write(to: source, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example\nremote-cert-tls server\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass\n".write(to: source, atomically: true, encoding: .utf8)
         return (folder.appendingPathComponent("Profiles"), source)
     }
     func testIndependentActorsCannotLoseSuccessfulImports() async throws {

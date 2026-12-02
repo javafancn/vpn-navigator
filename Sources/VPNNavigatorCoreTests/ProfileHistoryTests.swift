@@ -10,9 +10,10 @@ final class ProfileHistoryTests: XCTestCase {
         let sample = """
         client
         dev tun
+        auth-user-pass
         remote vpn.example.com 1194
         <ca>
-        SAMPLE CERTIFICATE TEST DATA
+        \(HealthCertificateFixture.pem)
         </ca>
         """
         let source = folder.appendingPathComponent("sample.ovpn")
@@ -37,7 +38,7 @@ final class ProfileHistoryTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let sample = "client\nremote vpn.example.com 1194\n<ca>\nCA\n</ca>"
+        let sample = "client\nremote vpn.example.com 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass"
         let source = folder.appendingPathComponent("sample.ovpn")
         try sample.write(to: source, atomically: true, encoding: .utf8)
         let store = ProfileStore(root: folder.appendingPathComponent("profiles"))

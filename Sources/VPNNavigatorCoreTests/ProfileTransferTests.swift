@@ -3,7 +3,8 @@ import Darwin
 @testable import VPNNavigatorCore
 
 final class ProfileTransferTests: XCTestCase {
-    private let sample = "client\ndev tun\nremote vpn.example 1194\n<ca>\nFAKE-CA\n</ca>\n<key>\nFAKE-PRIVATE-KEY\n</key>\nauth-user-pass\n"
+    private static let fixtureKey = HealthCertificateFixture.keyEnvelope
+    private let sample = "client\ndev tun\nremote vpn.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\n<cert>\n\(HealthCertificateFixture.pem)\n</cert>\n<key>\n\(ProfileTransferTests.fixtureKey)\n</key>\nauth-user-pass\n"
     private func folder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -13,10 +14,10 @@ final class ProfileTransferTests: XCTestCase {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
         let input = root.appendingPathComponent("input")
         try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
-        try "FAKE-CA".write(to: input.appendingPathComponent("ca.pem"), atomically: true, encoding: .utf8)
-        try "FAKE-PRIVATE-KEY".write(to: input.appendingPathComponent("key.pem"), atomically: true, encoding: .utf8)
+        try HealthCertificateFixture.pem.write(to: input.appendingPathComponent("ca.pem"), atomically: true, encoding: .utf8)
+        try Self.fixtureKey.write(to: input.appendingPathComponent("key.pem"), atomically: true, encoding: .utf8)
         let source = input.appendingPathComponent("client.ovpn")
-        try "client\ndev tun\nremote vpn.example 1194\nca ca.pem\nkey key.pem\nauth-user-pass account.txt\n".write(to: source, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote vpn.example 1194\nca ca.pem\ncert ca.pem\nkey key.pem\nauth-user-pass account.txt\n".write(to: source, atomically: true, encoding: .utf8)
         let store = ProfileStore(root: root.appendingPathComponent("store"))
         let profile = try await store.importProfile(from: source)
         let runtime = try await store.runtimeConfig(for: profile)
@@ -28,7 +29,7 @@ final class ProfileTransferTests: XCTestCase {
         let imported = try await other.importProfile(from: destination)
         let roundTrip = try await other.runtimeConfig(for: imported)
         XCTAssertNoThrow(try ProfileSafety.validate(roundTrip))
-        XCTAssertTrue(roundTrip.contains("FAKE-PRIVATE-KEY"))
+        XCTAssertTrue(roundTrip.contains(Self.fixtureKey))
         XCTAssertFalse(roundTrip.contains("ca.pem"))
         XCTAssertFalse(roundTrip.contains("account.txt"))
         XCTAssertFalse(roundTrip.contains("VPNNAVIGATOR GENERATED ROUTES"))
@@ -53,13 +54,16 @@ final class ProfileTransferTests: XCTestCase {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
         let storeRoot = root.appendingPathComponent("store"), store = ProfileStore(root: storeRoot)
         let source = root.appendingPathComponent("missing-remote.ovpn")
-        for text in ["client\ndev tun\n# remote vpn.example 1194\n<ca>\nCA\n</ca>",
+        for text in ["client\ndev tun\n# remote vpn.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>",
                      "client\ndev tun\n<ca>\nremote vpn.example 1194\n</ca>"] {
             try ProfileFileIO.write(Data(text.utf8), to: source)
             let result = try await ProfileBatchImporter(store: store).run([source], cancellation: .init())
-            XCTAssertEqual(result.first?.status, .failed(.invalidFile))
+            XCTAssertEqual(result.first?.status, .failed(.configuration(.missingRemote)))
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storeRoot.path), ["profiles.lock"])
         }
+    }
+    private func materialFixture(padding: Int) -> Data {
+        Data((HealthCertificateFixture.pem + "\n" + Self.fixtureKey + "\n#" + String(repeating: "A", count: padding)).utf8)
     }
     func testMaterializedSizeLimitRejectsImportWithoutChangingLibrary() async throws {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
@@ -67,14 +71,14 @@ final class ProfileTransferTests: XCTestCase {
         let material = root.appendingPathComponent("material.pem"), source = root.appendingPathComponent("external.ovpn")
         let text = "client\ndev tun\nremote vpn.example 1194\nca material.pem\ncert material.pem\nkey material.pem\n"
         try ProfileFileIO.write(Data(text.utf8), to: source)
-        try ProfileFileIO.write(Data(repeating: 65, count: 600_000), to: material)
+        try ProfileFileIO.write(materialFixture(padding: 600_000), to: material)
         let profile = try await store.importProfile(from: source)
         let runtime = try await store.runtimeConfig(for: profile)
         XCTAssertGreaterThan(runtime.utf8.count, 1_800_000)
         XCTAssertNoThrow(try ProfileSafety.validate(runtime))
         let files = try FileManager.default.contentsOfDirectory(atPath: storeRoot.path).sorted()
         let index = try Data(contentsOf: storeRoot.appendingPathComponent("profiles.json"))
-        try ProfileFileIO.write(Data(repeating: 65, count: 800_000), to: material)
+        try ProfileFileIO.write(materialFixture(padding: 800_000), to: material)
         let result = try await ProfileBatchImporter(store: store).run([source], cancellation: .init())
         XCTAssertEqual(result.first?.status, .failed(.tooLarge))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storeRoot.path).sorted(), files)
@@ -152,7 +156,7 @@ final class ProfileTransferTests: XCTestCase {
         let store = ProfileStore(root: root.appendingPathComponent("store"))
         let results = try await ProfileBatchImporter(store: store).run([a, bad, b], cancellation: .init())
         XCTAssertEqual(results.map(\.filename), ["a.ovpn", "bad.ovpn", "b.ovpn"])
-        XCTAssertEqual(results[1].status, .failed(.invalidFile))
+        XCTAssertEqual(results[1].status, .failed(.configuration(.unsupported(1, "invalid"))))
         guard case .imported = results[0].status, case .imported = results[2].status else { return XCTFail("Valid files lost") }
         let profiles = try await store.list()
         XCTAssertEqual(profiles.count, 2)

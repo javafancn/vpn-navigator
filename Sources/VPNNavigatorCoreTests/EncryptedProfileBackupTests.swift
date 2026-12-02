@@ -46,7 +46,7 @@ final class EncryptedProfileBackupTests: XCTestCase {
         let current = try await store.backupSnapshot(maximumRevisionsPerProfile: 0)
         XCTAssertEqual(current.revisionCount, 0)
     }
-    private let configuration = "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE_CA\n</ca>\n<key>\nFAKE_PRIVATE_MATERIAL\n</key>\nauth-user-pass\n"
+    private let configuration = "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\n<cert>\n\(HealthCertificateFixture.pem)\n</cert>\n<key>\n\(HealthCertificateFixture.keyEnvelope)\n</key>\nauth-user-pass\n"
     private let password = "test-correct-horse-key"
     private func payload() -> ProfileBackupSnapshot {
         let id = UUID()
@@ -70,7 +70,7 @@ final class EncryptedProfileBackupTests: XCTestCase {
         let value = payload(), first = try EncryptedProfileBackup.seal(value, password: password), second = try EncryptedProfileBackup.seal(value, password: password)
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(try EncryptedProfileBackup.open(first, password: password), value)
-        for secret in ["Private fixture", "FAKE_PRIVATE_MATERIAL", "private notes", password] { XCTAssertNil(first.range(of: Data(secret.utf8))) }
+        for secret in ["Private fixture", HealthCertificateFixture.keyBody, "private notes", password] { XCTAssertNil(first.range(of: Data(secret.utf8))) }
     }
     func testWrongPasswordAndAuthenticatedHeaderNonceCiphertextTagTampering() throws {
         let archive = try EncryptedProfileBackup.seal(payload(), password: password)
@@ -136,7 +136,7 @@ final class EncryptedProfileBackupTests: XCTestCase {
     func testExternalMaterialAndOriginalBytesSurviveMigrationAndHistoryRestore() async throws {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
         let input = root.appendingPathComponent("input"); try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
-        try "FAKE_CA".write(to: input.appendingPathComponent("ca.pem"), atomically: true, encoding: .utf8)
+        try HealthCertificateFixture.pem.write(to: input.appendingPathComponent("ca.pem"), atomically: true, encoding: .utf8)
         let original = "client\ndev tun\nremote fixture.example\nca ca.pem\nauth-user-pass account.txt\n"
         let file = input.appendingPathComponent("source.ovpn"); try original.write(to: file, atomically: true, encoding: .utf8)
         let store = ProfileStore(root: root.appendingPathComponent("source")); var profile = try await store.importProfile(from: file)
@@ -149,7 +149,7 @@ final class EncryptedProfileBackupTests: XCTestCase {
         let source = try await other.original(for: restored[0]); XCTAssertEqual(source, configuration)
         let history = try await other.revisions(for: restored[0])
         try await other.restore(restored[0], revision: history[0].filename)
-        let runtime = try await other.runtimeConfig(for: restored[0]); XCTAssertTrue(runtime.contains("FAKE_CA")); XCTAssertFalse(runtime.contains("account.txt"))
+        let runtime = try await other.runtimeConfig(for: restored[0]); XCTAssertTrue(runtime.contains(HealthCertificateFixture.pem)); XCTAssertFalse(runtime.contains("account.txt"))
     }
     func testOriginalUTF8BOMAndCRLFRemainByteExact() async throws {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }

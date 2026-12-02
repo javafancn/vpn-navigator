@@ -13,6 +13,11 @@ final class OpenVPNStartupOutput: @unchecked Sendable {
         guard !finished else { return }
         log.receive(data)
     }
+    func resetFailure() {
+        lock.lock(); defer { lock.unlock() }
+        guard !finished else { return }
+        log = OpenVPNStartupLog()
+    }
     func finish() {
         lock.lock(); defer { lock.unlock() }
         guard !finished else { return }

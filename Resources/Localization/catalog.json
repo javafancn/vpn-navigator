@@ -45,6 +45,11 @@
     "zh": "后台助手报告存在活动、失败或未解决的会话；停用服务前请核验恢复状态：{0}"
   },
   {
+    "key": "CA 证书",
+    "zh": "CA 证书",
+    "en": "CA certificate"
+  },
+  {
     "key": "Cannot check for application updates: {0}",
     "en": "Cannot check for application updates: {0}",
     "zh": "无法检查应用更新：{0}"
@@ -85,11 +90,6 @@
     "zh": "配置已保存，旧版本已归档。"
   },
   {
-    "key": "Configuration was not saved: {0}",
-    "en": "Configuration was not saved: {0}",
-    "zh": "配置未保存：{0}"
-  },
-  {
     "key": "DNS 准备",
     "zh": "DNS 准备",
     "en": "DNS preparation"
@@ -123,16 +123,6 @@
     "key": "Disconnect VPN before disabling background services.",
     "en": "Disconnect VPN before disabling background services.",
     "zh": "请先断开 VPN 再停用后台服务。"
-  },
-  {
-    "key": "Disconnect before editing a VPN profile.",
-    "en": "Disconnect before editing a VPN profile.",
-    "zh": "请先断开 VPN 再编辑配置。"
-  },
-  {
-    "key": "Disconnect before restoring a VPN profile.",
-    "en": "Disconnect before restoring a VPN profile.",
-    "zh": "请先断开 VPN 再恢复配置。"
   },
   {
     "key": "Disconnect the VPN before attempting route recovery.",
@@ -305,6 +295,11 @@
     "en": "PF unverified"
   },
   {
+    "key": "PKCS#12 与单独的客户端证书或私钥冲突，请向管理员确认应使用哪种材料。",
+    "zh": "PKCS#12 与单独的客户端证书或私钥冲突，请向管理员确认应使用哪种材料。",
+    "en": "PKCS#12 conflicts with a separate client certificate or key. Ask your administrator which materials to use."
+  },
+  {
     "key": "PKCS#12 材料可能加密，本地健康检查不解锁；其证书有效期尚未检查。",
     "zh": "PKCS#12 材料可能加密，本地健康检查不解锁；其证书有效期尚未检查。",
     "en": "PKCS#12 material may be encrypted. Local checks do not unlock it; certificate validity is unchecked."
@@ -410,11 +405,6 @@
     "zh": "更新下载未完成。"
   },
   {
-    "key": "This engine currently requires an inline <ca> certificate.",
-    "en": "This engine currently requires an inline <ca> certificate.",
-    "zh": "当前引擎要求内联 <ca> 证书。"
-  },
-  {
     "key": "Unsupported OpenVPN directive on line {0}.",
     "en": "Unsupported OpenVPN directive on line {0}.",
     "zh": "第 {0} 行 OpenVPN 指令暂不支持，请检查配置兼容性。"
@@ -463,6 +453,11 @@
     "key": "VPN Navigator，{0}。隧道下载 {1}，上传 {2}。",
     "zh": "VPN Navigator，{0}。隧道下载 {1}，上传 {2}。",
     "en": "VPN Navigator, {0}. Tunnel download {1}, upload {2}."
+  },
+  {
+    "key": "VPN 会话已改变，请重新预览后确认保存。",
+    "zh": "VPN 会话已改变，请重新预览后确认保存。",
+    "en": "The VPN session changed. Preview the update again before saving."
   },
   {
     "key": "VPN 会话或网络恢复尚未完成，请先断开并执行安全恢复。",
@@ -1170,6 +1165,11 @@
     "en": "Switch connection…"
   },
   {
+    "key": "切换配置",
+    "zh": "切换配置",
+    "en": "Switch Profile"
+  },
+  {
     "key": "创建备份",
     "zh": "创建备份",
     "en": "Create backup"
@@ -1483,11 +1483,6 @@
     "key": "只导入所列文件；可在下一步查看结果。配置可能包含私钥，请确认文件来源。",
     "zh": "只导入所列文件；可在下一步查看结果。配置可能包含私钥，请确认文件来源。",
     "en": "Only listed files will be imported. Review results next. Profiles may contain private keys; verify their source."
-  },
-  {
-    "key": "只有断开连接后才能更改或恢复配置。",
-    "zh": "只有断开连接后才能更改或恢复配置。",
-    "en": "Disconnect before changing or restoring a profile."
   },
   {
     "key": "可下载更新",
@@ -1905,6 +1900,16 @@
     "en": "Client"
   },
   {
+    "key": "客户端私钥",
+    "zh": "客户端私钥",
+    "en": "Client private key"
+  },
+  {
+    "key": "客户端证书",
+    "zh": "客户端证书",
+    "en": "Client certificate"
+  },
+  {
     "key": "密码",
     "zh": "密码",
     "en": "Password"
@@ -2275,6 +2280,11 @@
     "en": "{0} profiles selected"
   },
   {
+    "key": "已选材料内容已改变，请重新选择。",
+    "zh": "已选材料内容已改变，请重新选择。",
+    "en": "The selected material has changed. Choose it again."
+  },
+  {
     "key": "已采集连接时长",
     "zh": "已采集连接时长",
     "en": "Observed connection time"
@@ -2500,6 +2510,11 @@
     "en": "Not verified"
   },
   {
+    "key": "待补选材料 {0} 项",
+    "zh": "待补选材料 {0} 项",
+    "en": "{0} profiles need materials"
+  },
+  {
     "key": "快捷键仅作用于当前主窗口；打开对话框后，先完成或关闭对话框。",
     "zh": "快捷键仅作用于当前主窗口；打开对话框后，先完成或关闭对话框。",
     "en": "Shortcuts apply only to the active main window. Finish or close dialogs first."
@@ -2593,6 +2608,11 @@
     "key": "所选域名返回了地址；此项不验证解析服务器的归属或是否泄漏。",
     "zh": "所选域名返回了地址；此项不验证解析服务器的归属或是否泄漏。",
     "en": "Selected name resolved. This does not verify resolver ownership or absence of DNS leaks."
+  },
+  {
+    "key": "所选材料为空或格式不正确，请选择对应的文件。",
+    "zh": "所选材料为空或格式不正确，请选择对应的文件。",
+    "en": "The selected file is empty or has the wrong format. Choose a matching file."
   },
   {
     "key": "所选目标端口在本次探测时可达，不代表所有站点可用。",
@@ -2930,6 +2950,11 @@
     "en": "Cannot read local profile. Check permissions or restore a backup."
   },
   {
+    "key": "无法读取材料文件，请检查文件权限。",
+    "zh": "无法读取材料文件，请检查文件权限。",
+    "en": "Could not read the material file. Check its permissions."
+  },
+  {
     "key": "无编辑记录",
     "zh": "无编辑记录",
     "en": "No edits recorded"
@@ -3008,6 +3033,11 @@
     "key": "暂无阶段耗时，请使用更新后的助手连接一次。",
     "zh": "暂无阶段耗时，请使用更新后的助手连接一次。",
     "en": "No stage timings yet. Connect once using the updated helper."
+  },
+  {
+    "key": "暂时无法核验 VPN 会话，请稍后重试。",
+    "zh": "暂时无法核验 VPN 会话，请稍后重试。",
+    "en": "The VPN session could not be verified. Try again shortly."
   },
   {
     "key": "更新 IPv6 分流规则",
@@ -3445,6 +3475,16 @@
     "en": "Observation matches the expected path"
   },
   {
+    "key": "材料为空或格式不正确，请选择对应的文件。",
+    "zh": "材料为空或格式不正确，请选择对应的文件。",
+    "en": "The material is empty or has the wrong format. Choose a matching file."
+  },
+  {
+    "key": "材料文件超过大小限制。",
+    "zh": "材料文件超过大小限制。",
+    "en": "The material file exceeds the size limit."
+  },
+  {
     "key": "松开以导入 .ovpn 配置",
     "zh": "松开以导入 .ovpn 配置",
     "en": "Release to import .ovpn profiles"
@@ -3795,6 +3835,11 @@
     "en": "This Mac's PF configuration cannot safely integrate protection. System rules were not replaced. Check other network filtering services."
   },
   {
+    "key": "此 PKCS#12 使用旧版 RC2-40 加密，请换用 AES 加密的 PKCS#12，或向管理员索取新证书包。",
+    "zh": "此 PKCS#12 使用旧版 RC2-40 加密，请换用 AES 加密的 PKCS#12，或向管理员索取新证书包。",
+    "en": "This PKCS#12 file uses legacy RC2-40 encryption. Select an AES-encrypted PKCS#12 file or ask your administrator for a replacement."
+  },
+  {
     "key": "此安装操作需要系统安装器授予管理员权限。",
     "zh": "此安装操作需要系统安装器授予管理员权限。",
     "en": "Installer administrator permission is required for this operation."
@@ -3803,6 +3848,11 @@
     "key": "此检查不会修改 IPv6 或防火墙。",
     "zh": "此检查不会修改 IPv6 或防火墙。",
     "en": "This check does not modify IPv6 or the firewall."
+  },
+  {
+    "key": "此配置正在使用，请断开它后再保存。",
+    "zh": "此配置正在使用，请断开它后再保存。",
+    "en": "This profile is in use. Disconnect it before saving."
   },
   {
     "key": "此配置需要身份验证，请先手动连接并按需保存凭据。自动连接不会使用输入框中的临时密码。",
@@ -3990,6 +4040,11 @@
     "en": "Username"
   },
   {
+    "key": "用户名或密码包含不支持的字符，或超过长度限制。",
+    "zh": "用户名或密码包含不支持的字符，或超过长度限制。",
+    "en": "The username or password contains unsupported characters or exceeds the length limit."
+  },
+  {
     "key": "由原始配置和系统决定",
     "zh": "由原始配置和系统决定",
     "en": "Determined by profile and system"
@@ -4158,6 +4213,16 @@
     "key": "移除",
     "zh": "移除",
     "en": "Remove"
+  },
+  {
+    "key": "第 {0} 行暂不支持 OpenVPN 指令 {1}。",
+    "zh": "第 {0} 行暂不支持 OpenVPN 指令 {1}。",
+    "en": "OpenVPN directive {1} is unsupported on line {0}."
+  },
+  {
+    "key": "第 {0} 行的 {1}",
+    "zh": "第 {0} 行的 {1}",
+    "en": "{1} on line {0}"
   },
   {
     "key": "等待 Wi-Fi 网络。",
@@ -4585,6 +4650,11 @@
     "en": "A custom rule covers a current local network or VPN server. Narrow it before reconnecting."
   },
   {
+    "key": "补选或更换材料…",
+    "zh": "补选或更换材料…",
+    "en": "Supply or Replace Materials…"
+  },
+  {
     "key": "观察中",
     "zh": "观察中",
     "en": "Observing"
@@ -4740,9 +4810,9 @@
     "en": "Certificate expiry notifications are off"
   },
   {
-    "key": "证书或私钥校验失败，请检查有效期与配置",
-    "zh": "证书或私钥校验失败，请检查有效期与配置",
-    "en": "Certificate or private key validation failed. Check validity and profile"
+    "key": "证书或私钥校验失败，请检查材料、有效期和解锁密码",
+    "zh": "证书或私钥校验失败，请检查材料、有效期和解锁密码",
+    "en": "Certificate or private key verification failed. Check the material, validity and passphrase."
   },
   {
     "key": "证书材料缺失、过大或引用不安全",
@@ -4820,6 +4890,11 @@
     "en": "Complete the server's verification, then continue. No code is required."
   },
   {
+    "key": "请先完成网络恢复，再保存配置。",
+    "zh": "请先完成网络恢复，再保存配置。",
+    "en": "Complete network recovery before saving this profile."
+  },
+  {
     "key": "请先导入并选择一个 .ovpn 配置文件。",
     "zh": "请先导入并选择一个 .ovpn 配置文件。",
     "en": "Import and select an .ovpn profile first."
@@ -4843,11 +4918,6 @@
     "key": "请先断开 VPN 并完成网络恢复，再确认恢复配置。",
     "zh": "请先断开 VPN 并完成网络恢复，再确认恢复配置。",
     "en": "Disconnect VPN and finish network recovery before restoring profiles."
-  },
-  {
-    "key": "请先断开 VPN、完成网络恢复并等待其它操作结束。",
-    "zh": "请先断开 VPN、完成网络恢复并等待其它操作结束。",
-    "en": "Disconnect VPN, complete network recovery and wait for other operations."
   },
   {
     "key": "请先断开该配置的连接并等待其它操作完成。",
@@ -4900,14 +4970,29 @@
     "en": "Install or repair using a trusted Local.pkg"
   },
   {
+    "key": "请等待当前操作完成后再保存配置。",
+    "zh": "请等待当前操作完成后再保存配置。",
+    "en": "Wait for the current operation to finish before saving this profile."
+  },
+  {
     "key": "请等待当前操作完成后再导入配置。",
     "zh": "请等待当前操作完成后再导入配置。",
     "en": "Wait for the current operation before importing profiles."
   },
   {
+    "key": "请等待当前操作完成，确认会话和网络状态后再保存。",
+    "zh": "请等待当前操作完成，确认会话和网络状态后再保存。",
+    "en": "Wait for the current operation to finish and verify the session and network before saving."
+  },
+  {
     "key": "请等待当前操作结束后再准备维护。",
     "zh": "请等待当前操作结束后再准备维护。",
     "en": "Wait for the current operation before preparing maintenance."
+  },
+  {
+    "key": "请补选配置材料：{0}",
+    "zh": "请补选配置材料：{0}",
+    "en": "Choose the missing profile materials: {0}"
   },
   {
     "key": "请调整搜索词或清除筛选。",
@@ -4930,9 +5015,19 @@
     "en": "Enter a valid IPv4/IPv6 address, port and domain name."
   },
   {
+    "key": "请选择 .ovpn 配置文件。",
+    "zh": "请选择 .ovpn 配置文件。",
+    "en": "Select an .ovpn profile."
+  },
+  {
     "key": "请选择与本机架构一致的本地版安装包（-Local.pkg）。",
     "zh": "请选择与本机架构一致的本地版安装包（-Local.pkg）。",
     "en": "Choose a local package matching this Mac's architecture (-Local.pkg)."
+  },
+  {
+    "key": "请选择缺少的材料。",
+    "zh": "请选择缺少的材料。",
+    "en": "Choose the missing materials."
   },
   {
     "key": "请选择配置",
@@ -5305,6 +5400,11 @@
     "en": "Choose a VPN Navigator encrypted backup. Decryption and preview stay on this Mac."
   },
   {
+    "key": "选择{0}…",
+    "zh": "选择{0}…",
+    "en": "Choose {0}…"
+  },
+  {
     "key": "选择加密备份…",
     "zh": "选择加密备份…",
     "en": "Choose encrypted backup…"
@@ -5333,6 +5433,11 @@
     "key": "选择新的 .ovpn 文件…",
     "zh": "选择新的 .ovpn 文件…",
     "en": "Choose new .ovpn…"
+  },
+  {
+    "key": "选择新的 .ovpn 预览，缺少的材料可以补选。",
+    "zh": "选择新的 .ovpn 预览，缺少的材料可以补选。",
+    "en": "Choose a new .ovpn file to preview it and supply any missing materials."
   },
   {
     "key": "选择新的 .ovpn；引用的证书与私钥需位于同一目录或其子目录。只预览，确认后才更新。",
@@ -5428,6 +5533,11 @@
     "key": "配置健康检查…",
     "zh": "配置健康检查…",
     "en": "Check profile health…"
+  },
+  {
+    "key": "配置内容已改变，请重新选择配置并检查所需材料。",
+    "zh": "配置内容已改变，请重新选择配置并检查所需材料。",
+    "en": "The profile has changed. Select it again to check the required materials."
   },
   {
     "key": "配置准备",
@@ -5545,6 +5655,11 @@
     "en": "Profiles"
   },
   {
+    "key": "配置文件为空。",
+    "zh": "配置文件为空。",
+    "en": "The profile file is empty."
+  },
+  {
     "key": "配置未通过检查：{0}",
     "zh": "配置未通过检查：{0}",
     "en": "Profile check failed: {0}"
@@ -5560,6 +5675,16 @@
     "en": "Profile type"
   },
   {
+    "key": "配置缺少客户端 TLS 模式，请检查 client 或 tls-client 指令。",
+    "zh": "配置缺少客户端 TLS 模式，请检查 client 或 tls-client 指令。",
+    "en": "The profile is missing client TLS mode. Check the client or tls-client directive."
+  },
+  {
+    "key": "配置缺少客户端认证方式，请向管理员确认并获取完整配置。",
+    "zh": "配置缺少客户端认证方式，请向管理员确认并获取完整配置。",
+    "en": "The profile is missing a client authentication method. Ask your administrator for a complete profile."
+  },
+  {
     "key": "配置缺少服务端身份校验。请向管理员获取包含 remote-cert-tls server 或精确 verify-x509-name 约束的配置，再连接。",
     "zh": "配置缺少服务端身份校验。请向管理员获取包含 remote-cert-tls server 或精确 verify-x509-name 约束的配置，再连接。",
     "en": "This profile does not verify the server identity. Ask your administrator for a profile with remote-cert-tls server or an exact verify-x509-name constraint before connecting."
@@ -5573,6 +5698,11 @@
     "key": "配置超过 2 MB 限制",
     "zh": "配置超过 2 MB 限制",
     "en": "Profile exceeds the 2 MB limit"
+  },
+  {
+    "key": "配置需要 CA 证书或包含 CA 的 PKCS#12。",
+    "en": "The profile requires a CA certificate or a PKCS#12 bundle containing the CA.",
+    "zh": "配置需要 CA 证书或包含 CA 的 PKCS#12。"
   },
   {
     "key": "配置预检未通过",

@@ -8,8 +8,8 @@ public enum ProfileExport {
         let validated = try ProfileSafety.validate(runtime)
         let text: String
         switch kind {
-        case .portable: text = validated.text
-        case .routePreview: text = try ProfileCompiler.render(original: validated.text, mode: mode, rules: rules, custom: custom)
+        case .portable: text = try validated.engineText()
+        case .routePreview: text = try ProfileCompiler.render(original: validated.engineText(), mode: mode, rules: rules, custom: custom)
         }
         return Data(text.utf8)
     }

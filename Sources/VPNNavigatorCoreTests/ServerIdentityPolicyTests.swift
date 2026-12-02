@@ -2,7 +2,7 @@ import XCTest
 @testable import VPNNavigatorCore
 
 final class ServerIdentityPolicyTests: XCTestCase {
-    private let base = "client\ndev tun\nremote fixture.example 1194\n<ca>\nTEST_CA\n</ca>\nauth-user-pass\n"
+    private let base = "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass\n"
     func testLegacyProfileRemainsEditableButCannotConnect() throws {
         XCTAssertNoThrow(try ProfileSafety.validate(base))
         XCTAssertThrowsError(try ProfileSafety.validateForConnection(base)) { XCTAssertEqual($0 as? ServerIdentityError, .missing) }
@@ -16,8 +16,8 @@ final class ServerIdentityPolicyTests: XCTestCase {
         }
     }
     func testCommentsInlineMaterialAndNamePrefixesCannotSupplyIdentity() {
-        for suffix in ["# remote-cert-tls server", "; verify-x509-name expected name", "verify-x509-name expected name-prefix", "verify-x509-name expected name\nverify-x509-name broad name-prefix", "<cert>\nremote-cert-tls server\n</cert>"] {
-            XCTAssertThrowsError(try ProfileSafety.validateForConnection(base + suffix)) { XCTAssertEqual($0 as? ServerIdentityError, .missing) }
+        for suffix in ["# remote-cert-tls server", "; verify-x509-name expected name", "verify-x509-name expected name-prefix", "verify-x509-name expected name\nverify-x509-name broad name-prefix", "<cert>\nremote-cert-tls server\n</cert>\n<key>\nTEST_KEY\n</key>"] {
+            XCTAssertThrowsError(try ServerIdentityPolicy.validate(ProfileSafety.validate(base + suffix))) { XCTAssertEqual($0 as? ServerIdentityError, .missing) }
         }
         XCTAssertNoThrow(try ProfileSafety.validateForConnection(base + "remote-cert-tls server\nverify-x509-name expected name-prefix"))
     }

@@ -2,6 +2,10 @@ import Foundation
 
 // Synthetic self-signed public certificate; its private key is not retained.
 enum HealthCertificateFixture {
+    // A structural PKCS#8 fixture for storage tests that never start OpenVPN.
+    static let keyBody = "MAsCAQAwAwYBKgQBAQ=="
+    static let keyEnvelope = "-----BEGIN PRIVATE KEY-----\n\(keyBody)\n-----END PRIVATE KEY-----"
+
     static let pem = """
     -----BEGIN CERTIFICATE-----
     MIIBUTCB+KADAgECAgRq3gBwMAoGCCqGSM49BAMCMDExLzAtBgNVBAMMJlZQTiBO

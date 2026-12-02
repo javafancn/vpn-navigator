@@ -39,10 +39,12 @@ with tempfile.TemporaryDirectory(prefix='vpnnav-app-review-') as directory:
     fixture = (ROOT / 'scripts/local-tests/SmartConnectionRaceRegression.swift').read_text()
     fixture = fixture.replace('// PRODUCTION_METHODS', methods).replace('// AUTOMATION_PERMIT', permit)
     app = (ROOT / 'Sources/VPNNavigatorApp/VPNNavigatorApp.swift').read_text()
-    start = app.index('    func connectSelected(')
-    end = app.find('\n    func ', start + 1)
-    connect = app[start:end if end >= 0 else len(app)]
-    assert 'automationPermit: (() async -> Bool)?' in connect and connect.count('guard await automationPermit?() == true') == 3, 'Every permission boundary must await the fresh snapshot'
+    connect = section(app, '    private func connectSelected(', '    private func beginConnection(')
+    previous = 0
+    for boundary in ('let attempt = beginConnection()', 'let credentials = try prepareCredentials(', 'await startPrepared('):
+        position = connect.index(boundary, previous)
+        assert connect[previous:position].count('await automationPermit?()') == 1, f'Fresh permission must be awaited before {boundary}'
+        previous = position + len(boundary)
     (work / 'SmartConnectionRaceRegression.swift').write_text(fixture)
     binary = work / 'smart-races'
     subprocess.run([*common, str(work / 'SmartConnectionRaceRegression.swift'), '-o', str(binary)], check=True, timeout=90)

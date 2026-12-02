@@ -226,7 +226,7 @@ struct MainView: View {
         .sheet(isPresented: $model.showingMaintenance) { MaintenanceAssistantView().environmentObject(model) }
         .sheet(isPresented: $model.showingSetup) { SetupAssistantView().environmentObject(model) }
         .sheet(isPresented: $model.showingProfileBackup) { ProfileBackupView(model: model) }
-        .sheet(item: $model.profileHealthTarget) { profile in ProfileHealthView(model: model, profile: profile, updating: model.profileUpdateRequested) }
+        .sheet(item: $model.profileHealthTarget) { profile in ProfileHealthView(model: model, profile: profile, updating: model.profileUpdateRequested, repairing: model.profileRepairRequested) }
         .sheet(isPresented: $model.showingSmartConnection) { SmartConnectionSettingsView().environmentObject(model) }
         .sheet(isPresented: $model.showingPreferences) { ClientPreferencesView().environmentObject(model) }
         .sheet(isPresented: $model.showingProfileIndexRecovery) { ProfileIndexRecoveryView().environmentObject(model) }
@@ -243,9 +243,15 @@ struct MainView: View {
         .onChange(of: model.showingImportReport) { shown in if shown { tab = .profiles } }
         .alert("VPN Navigator", isPresented: Binding(
             get: { model.message != nil },
-            set: { if !$0 { model.message = nil } }
+            set: { if !$0 { model.message = nil; model.profileMaterialActionID = nil } }
         )) {
-            Button(L10n.text("确定")) { model.message = nil }
+            if let id = model.profileMaterialActionID {
+                Button(L10n.text("补选或更换材料…")) {
+                    model.message = nil; model.profileMaterialActionID = nil
+                    Task { @MainActor in model.showProfileHealth(id, repairing: true) }
+                }
+            }
+            Button(L10n.text("确定")) { model.message = nil; model.profileMaterialActionID = nil }
         } message: { Text(model.message ?? "") }
     }
 
@@ -1021,6 +1027,8 @@ struct ProfileDetail: View {
     @State private var customGroupDraft = ""
     @State private var editorText = ""
     @State private var showingEditor = false
+    @State private var savingEditor = false
+    @State private var editorError: String?
     @State private var confirmDelete = false
     @State private var history: [ProfileRevision] = []
 
@@ -1060,27 +1068,39 @@ struct ProfileDetail: View {
                     .font(.system(.body, design: .monospaced))
                     .padding(5)
                     .glassCard(cornerRadius: 12)
+                    .disabled(savingEditor)
+                if let problem = editorError ?? model.profileUpdateBlockReason(profile.id) {
+                    Text(problem).font(.callout).foregroundStyle(.orange)
+                }
                 HStack {
                     Button(L10n.text("取消")) {
-                        editorText = ""
                         showingEditor = false
                     }
+                    .disabled(savingEditor)
                     Spacer()
                     Button(L10n.text("保存新版本")) {
+                        savingEditor = true
+                        editorError = nil
                         Task {
-                            if await model.saveSource(for: profile, text: editorText) {
-                                editorText = ""
+                            defer { savingEditor = false }
+                            do {
+                                try await model.saveSource(for: profile, text: editorText)
                                 history = await model.revisions(for: profile)
                                 showingEditor = false
+                            } catch {
+                                editorError = error.localizedDescription
                             }
                         }
                     }
                     .buttonStyle(ReferencePrimaryButton())
+                    .disabled(savingEditor || !model.canUpdateProfile(profile.id))
                 }
             }
             .padding(24)
             .frame(minWidth: 690, minHeight: 505)
             .background(GlassAtmosphere())
+            .interactiveDismissDisabled(savingEditor)
+            .onDisappear { editorText = ""; editorError = nil }
         }
         .onChange(of: isVisible) { visible in if !visible { focusedField = nil } }
         .onAppear {
@@ -1263,7 +1283,7 @@ struct ProfileDetail: View {
                 .animation(GlassMotion.feedback(reduceMotion), value: editActionHovered)
                 .fixedSize()
                 .layoutPriority(1)
-                .disabled(model.connected || model.connecting)
+                .disabled(!model.canUpdateProfile(profile.id))
             }
             editorRow(L10n.text("备注")) {
                 TextField(L10n.text("添加备注信息…"), text: $draftNotes, axis: .vertical)
@@ -1311,11 +1331,12 @@ struct ProfileDetail: View {
                 }
             }
             .buttonStyle(ReferencePrimaryButton())
-            .disabled(model.connected || model.connecting || model.stopping)
+            .disabled(!model.canUpdateProfile(profile.id))
             LabeledContent(L10n.text("源文件"), value: profile.sourceFilename)
             LabeledContent(L10n.text("保存位置"), value: L10n.text("本机私有配置仓库"))
-            Text(L10n.text("只有断开连接后才能更改或恢复配置。"))
-                .font(.system(size: 14)).foregroundStyle(.secondary)
+            if let reason = model.profileUpdateBlockReason(profile.id) {
+                Text(reason).font(.system(size: 14)).foregroundStyle(.secondary)
+            }
         }
         .padding(17)
         .glassCard(cornerRadius: 14)
@@ -1371,7 +1392,7 @@ struct ProfileDetail: View {
                                 }
                             }
                         }
-                        .disabled(model.connected || model.connecting)
+                        .disabled(!model.canUpdateProfile(profile.id))
                     }
                     .font(.system(size: 14))
                     Divider().opacity(0.3)

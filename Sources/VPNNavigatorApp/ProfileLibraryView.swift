@@ -200,7 +200,8 @@ struct ProfileLibrary: View {
 
     private var profileList: some View {
         NativeProfileList(profiles: filtered, selection: $model.selectedID, keyboard: keyboard,
-                          connectedProfileID: model.connected ? model.activeProfileID : nil) { profile in
+                          connectedProfileID: model.connected ? model.activeProfileID : nil,
+                          selectionLocked: model.profileSwitchTargetID != nil) { profile in
             AnyView(profileRow(profile))
         }
     }

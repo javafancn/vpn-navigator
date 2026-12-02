@@ -40,7 +40,7 @@ struct DynamicAuthenticationChallenge {
 /// Serialized by ManagementSocket. A challenge is actionable only after the
 /// next Need Auth request; invalid failures never fall back to the saved secret.
 public struct ManagementAuthentication {
-    public enum Event { case commands([String]), challenge(AuthenticationChallenge), failed, unsupported }
+    public enum Event { case commands([String]), challenge(AuthenticationChallenge), failed, privateKeyFailed, unsupported }
     private var credentials: (username: String, password: String)?
     private var pending: AuthenticationChallenge?
     private var dynamic: DynamicAuthenticationChallenge?
@@ -69,6 +69,7 @@ public struct ManagementAuthentication {
         }
         if line.hasPrefix(">PASSWORD:Verification Failed:") {
             pending = nil; dynamic = nil; awaitingAuthRequest = false; mayReleaseDynamicHold = false
+            if line == ">PASSWORD:Verification Failed: 'Private Key'" { return .privateKeyFailed }
             guard !connectedBefore, dynamicRounds < 3, let value = DynamicAuthenticationChallenge.parse(line) else { return .failed }
             dynamicRounds += 1; dynamic = value; awaitingAuthRequest = true
             return nil

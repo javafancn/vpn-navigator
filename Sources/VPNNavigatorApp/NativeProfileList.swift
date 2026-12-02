@@ -37,6 +37,7 @@ struct NativeProfileList: NSViewRepresentable {
     @Binding var selection: UUID?
     let keyboard: ProfileListKeyboard
     let connectedProfileID: UUID?
+    let selectionLocked: Bool
     let row: (VPNProfile) -> AnyView
     struct RenderState: Equatable {
         let selected: UUID?
@@ -73,6 +74,7 @@ struct NativeProfileList: NSViewRepresentable {
         coordinator.renderState = state
         coordinator.applying = true
         coordinator.profiles = profiles; coordinator.selection = $selection; coordinator.row = row
+        coordinator.selectionLocked = selectionLocked
         if dataChanged { table.reloadData() }
         // Refresh visible SwiftUI cells without recreating the native responder.
         if !dataChanged && presentationChanged {
@@ -106,7 +108,9 @@ struct NativeProfileList: NSViewRepresentable {
         var selection: Binding<UUID?>?
         var row: ((VPNProfile) -> AnyView)?
         var applying = false
+        var selectionLocked = false
         func numberOfRows(in tableView: NSTableView) -> Int { profiles.count }
+        func selectionShouldChange(in tableView: NSTableView) -> Bool { !selectionLocked }
         func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row index: Int) -> Any? {
             profiles.indices.contains(index) ? profiles[index].name : nil
         }

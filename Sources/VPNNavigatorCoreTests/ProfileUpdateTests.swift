@@ -3,7 +3,7 @@ import Darwin
 @testable import VPNNavigatorCore
 
 final class ProfileUpdateTests: XCTestCase {
-    private let config = "client\ndev tun\nremote fixture.example 1194\n<ca>\nSYNTHETIC_CA\n</ca>\nauth-user-pass\n"
+    private let config = "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass\n"
     private func fixture() async throws -> (URL, ProfileStore, VPNProfile) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("update-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -45,13 +45,13 @@ final class ProfileUpdateTests: XCTestCase {
         let (root, store, profile) = try await fixture()
         let input = root.appendingPathComponent("materials")
         try FileManager.default.createDirectory(at: input, withIntermediateDirectories: false)
-        try Data("SYNTHETIC_NEW_CA".utf8).write(to: input.appendingPathComponent("ca.pem"))
+        try Data(HealthCertificateFixture.pem.utf8).write(to: input.appendingPathComponent("ca.pem"))
         let file = input.appendingPathComponent("new.ovpn")
-        try Data("client\ndev tun\nremote new.example\nca ca.pem\n".utf8).write(to: file)
+        try Data("client\ndev tun\nremote new.example\nca ca.pem\nauth-user-pass\n".utf8).write(to: file)
         let preview = try await store.previewUpdate(id: profile.id, from: file)
         try FileManager.default.removeItem(at: input)
         let updated = try await store.applyUpdate(preview)
-        let runtime = try await store.runtimeConfig(for: updated); XCTAssertTrue(runtime.contains("SYNTHETIC_NEW_CA")); XCTAssertFalse(runtime.contains("ca ca.pem"))
+        let runtime = try await store.runtimeConfig(for: updated); XCTAssertTrue(runtime.contains(HealthCertificateFixture.pem)); XCTAssertFalse(runtime.contains("ca ca.pem"))
     }
     func testStaleMetadataAndSourceRefuseConfirmation() async throws {
         let (root, store, profile) = try await fixture()

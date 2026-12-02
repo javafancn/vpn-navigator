@@ -16,7 +16,7 @@ enum ProfileLibrarySelfTest {
         let model = AppModel(profileStoreRoot: folder, libraryDefaults: defaults)
         for name in ["first", "second"] {
             let file = root.appendingPathComponent(name + ".ovpn")
-            try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>\n".write(to: file, atomically: true, encoding: .utf8)
+            try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: file, atomically: true, encoding: .utf8)
             await model.importFile(file); model.clearImportReport(); model.message = nil
         }
         guard model.profiles.count == 2 else { throw Failure.check }

@@ -52,19 +52,13 @@ public actor ProfileStore {
         try beginTransaction(); defer { endTransaction() }
         try prepare(); try index.recover(preview)
     }
-    public func importProfile(from file: URL) throws -> VPNProfile {
+    public func importProfile(from file: URL, materials: ProfileMaterialSelection? = nil) throws -> VPNProfile {
         try beginTransaction(); defer { endTransaction() }
         try prepare()
-        guard file.pathExtension.lowercased() == "ovpn" else { throw StoreError.invalidFile }
-        let contents = try ProfileFileIO.read(file, followSymlinks: true)
-        guard !contents.isEmpty, let string = String(data: contents, encoding: .utf8) else { throw StoreError.invalidFile }
-        // Normalize external inline-capable certificates into a private runtime copy.
-        // Preserve the user's original bytes as the canonical source.
-        let runtime = try ProfileMaterializer.materialize(text: string, directory: file.deletingLastPathComponent())
-        // Use the same parser and size bound as connection/export before
-        // publishing either file or the index. Whitespace and quoted options
-        // must not depend on a substring search in the original source.
-        _ = try ProfileSafety.validate(runtime)
+        let (contents, text) = try ProfileInputError.read(file)
+        let runtime = try ProfileMaterializer.prepare(text: text, directory: file.deletingLastPathComponent(),
+            fingerprint: ProfileHealth.digest(contents), selection: materials)
+        try Task.checkCancellation()
         var profiles = try list()
         let id = UUID()
         let filename = "\(id.uuidString).ovpn"
@@ -138,20 +132,14 @@ public actor ProfileStore {
     /// Save a safe, self-contained profile while preserving its prior source.
     public func revise(_ profile: VPNProfile, text: String) throws {
         try beginTransaction(); defer { endTransaction() }
-        try prepare()
-        try reviseTransaction(profile, text: text)
+        let preview = try previewEdit(id: profile.id, text: text)
+        if preview.contentChanged { _ = try applyUpdate(preview) }
     }
 
     public func restore(_ profile: VPNProfile, revision filename: String) throws {
         try beginTransaction(); defer { endTransaction() }
-        guard filename == URL(fileURLWithPath: filename).lastPathComponent,
-              filename.hasSuffix(".ovpn"),
-              UUID(uuidString: String(filename.dropLast(5))) != nil else {
-            throw StoreError.invalidFile
-        }
-        guard let old = String(data: try ProfileFileIO.read(historyDirectory(for: profile.id)
-            .appendingPathComponent(filename)), encoding: .utf8) else { throw StoreError.invalidFile }
-        try revise(profile, text: old)
+        let preview = try previewRestore(id: profile.id, revision: filename)
+        if preview.contentChanged { _ = try applyUpdate(preview) }
     }
 
     public func delete(id: UUID) throws {

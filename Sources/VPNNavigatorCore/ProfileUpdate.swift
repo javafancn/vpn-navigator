@@ -17,12 +17,13 @@ public struct ProfileUpdatePreview: Sendable {
     let oldRuntime: Data?
 }
 public enum ProfileUpdateFailure: Error, LocalizedError {
-    case stale, unsafe, pending, unchanged
+    case stale, unsafe, pending, sessionChanged, unchanged
     public var errorDescription: String? {
         switch self {
         case .stale: return L10n.text("配置或设置已改变，请重新选择文件并预览。")
         case .unsafe: return L10n.text("更新文件不兼容、材料缺失，或配置存储状态无法核验。")
-        case .pending: return L10n.text("请先断开 VPN、完成网络恢复并等待其它操作结束。")
+        case .pending: return L10n.text("请等待当前操作完成，确认会话和网络状态后再保存。")
+        case .sessionChanged: return L10n.text("VPN 会话已改变，请重新预览后确认保存。")
         case .unchanged: return L10n.text("新文件与当前配置相同，无需更新。")
         }
     }
@@ -38,20 +39,38 @@ struct ProfileUpdateReceipt: Codable {
 }
 
 extension ProfileStore {
-    func reviseTransaction(_ profile: VPNProfile, text: String) throws {
+    public func previewEdit(id: UUID, text: String) throws -> ProfileUpdatePreview {
         try beginTransaction(); defer { endTransaction() }
-        guard let current = try list().first(where: { $0.id == profile.id }) else { throw StoreError.notFound }
-        _ = try ProfileSafety.validate(text)
-        let source = try ProfileFileIO.read(root.appendingPathComponent(current.relativePath))
-        guard source != Data(text.utf8) else { return }
-        let runtime = try optionalUpdateFile(root.appendingPathComponent("\(current.id.uuidString).runtime.ovpn"))
-        let previous = String(decoding: runtime ?? source, as: UTF8.self)
-        let preview = ProfileUpdatePreview(profile: current, filename: current.sourceFilename,
-            identityChanged: ProfileHealth.credentialContext(previous) != ProfileHealth.credentialContext(text), contentChanged: true,
-            health: ProfileHealth.inspect(runtime: text, mode: current.mode),
-            previousServers: (try? ProfileSafety.validate(previous).remoteHosts) ?? [], servers: (try? ProfileSafety.validate(text).remoteHosts) ?? [],
-            source: Data(text.utf8), runtime: Data(text.utf8), oldSource: source, oldRuntime: runtime)
-        _ = try applyUpdate(preview)
+        guard let profile = try list().first(where: { $0.id == id }) else { throw ProfileUpdateFailure.stale }
+        let (oldSource, oldRuntime) = try updateFiles(for: profile)
+        let validated = try ProfileSafety.validateRuntime(text)
+        try ManagedRoutingPolicy.validate(validated, mode: profile.mode)
+        let edited = Data(text.utf8)
+        let source = edited == (oldRuntime ?? oldSource) ? oldSource : edited
+        return makeUpdatePreview(profile: profile, filename: profile.sourceFilename, source: source,
+            runtime: Data(try validated.engineText().utf8), oldSource: oldSource, oldRuntime: oldRuntime,
+            servers: validated.remoteHosts, now: Date())
+    }
+
+    public func previewRestore(id: UUID, revision filename: String) throws -> ProfileUpdatePreview {
+        try beginTransaction(); defer { endTransaction() }
+        guard filename == URL(fileURLWithPath: filename).lastPathComponent, filename.hasSuffix(".ovpn"),
+              UUID(uuidString: String(filename.dropLast(5))) != nil,
+              let profile = try list().first(where: { $0.id == id }),
+              let folder = try existingUpdateHistory(id: id),
+              let runtime = try optionalUpdateFile(folder.appendingPathComponent(filename)) else {
+            throw StoreError.invalidFile
+        }
+        let source = try optionalUpdateFile(folder.appendingPathComponent(String(filename.dropLast(5)) + ".source.ovpn")) ?? runtime
+        guard String(data: source, encoding: .utf8) != nil, let text = String(data: runtime, encoding: .utf8) else {
+            throw ProfileInputError.invalidUTF8
+        }
+        let validated = try ProfileSafety.validateRuntime(text)
+        try ManagedRoutingPolicy.validate(validated, mode: profile.mode)
+        _ = try validated.engineText()
+        let (oldSource, oldRuntime) = try updateFiles(for: profile)
+        return makeUpdatePreview(profile: profile, filename: profile.sourceFilename, source: source, runtime: runtime,
+            oldSource: oldSource, oldRuntime: oldRuntime, servers: validated.remoteHosts, now: Date())
     }
     public func healthReports(now: Date = Date()) throws -> [UUID: ProfileHealthReport] {
         try beginTransaction(); defer { endTransaction() }
@@ -71,25 +90,50 @@ extension ProfileStore {
         }
         return result
     }
-    public func previewUpdate(id: UUID, from file: URL, now: Date = Date()) throws -> ProfileUpdatePreview {
+    public func previewUpdate(id: UUID, from file: URL,
+                              materials: ProfileMaterialSelection? = nil, now: Date = Date()) throws -> ProfileUpdatePreview {
+        try prepareUpdate(id: id, file: file, materials: materials, now: now)
+    }
+
+    public func previewMaterialRepair(id: UUID, materials: ProfileMaterialSelection? = nil,
+                                      now: Date = Date()) throws -> ProfileUpdatePreview {
+        try prepareUpdate(id: id, file: nil, materials: materials, now: now)
+    }
+
+    private func prepareUpdate(id: UUID, file: URL?, materials: ProfileMaterialSelection?, now: Date) throws -> ProfileUpdatePreview {
         try beginTransaction(); defer { endTransaction() }
-        guard let profile = try list().first(where: { $0.id == id }), file.pathExtension.lowercased() == "ovpn" else { throw ProfileUpdateFailure.stale }
-        let data = try ProfileFileIO.read(file, followSymlinks: true)
-        guard !data.isEmpty, String(data: data, encoding: .utf8) != nil else { throw ProfileUpdateFailure.unsafe }
-        var text = String(decoding: data, as: UTF8.self)
-        if text.first == "\u{FEFF}" { text.removeFirst() }
-        let runtime = try ProfileMaterializer.materialize(text: text, directory: file.deletingLastPathComponent())
+        guard let profile = try list().first(where: { $0.id == id }) else { throw ProfileUpdateFailure.stale }
+        let (oldSource, oldRuntime) = try updateFiles(for: profile)
+        let previousBytes = oldRuntime ?? oldSource
+        let (data, text): (Data, String)
+        if let file { (data, text) = try ProfileInputError.read(file) }
+        else {
+            guard let decoded = String(data: previousBytes, encoding: .utf8) else { throw ProfileInputError.invalidUTF8 }
+            (data, text) = (oldSource, decoded)
+        }
+        let runtime = try ProfileMaterializer.prepare(text: text, directory: file?.deletingLastPathComponent(),
+            fingerprint: ProfileHealth.digest(file == nil ? previousBytes : data),
+            selection: materials, mode: profile.mode)
         let validated = try ProfileSafety.validate(runtime)
-        try ManagedRoutingPolicy.validate(validated, mode: profile.mode)
-        let oldSource = try ProfileFileIO.read(root.appendingPathComponent(profile.relativePath))
-        let oldRuntime = try optionalUpdateFile(root.appendingPathComponent("\(id.uuidString).runtime.ovpn"))
+        return makeUpdatePreview(profile: profile, filename: String((file?.lastPathComponent ?? profile.sourceFilename).prefix(255)),
+            source: data, runtime: Data(runtime.utf8), oldSource: oldSource, oldRuntime: oldRuntime,
+            servers: validated.remoteHosts, now: now)
+    }
+    private func updateFiles(for profile: VPNProfile) throws -> (source: Data, runtime: Data?) {
+        let source = try ProfileFileIO.read(root.appendingPathComponent(profile.relativePath))
+        let runtime = try optionalUpdateFile(root.appendingPathComponent("\(profile.id.uuidString).runtime.ovpn"))
+        return (source, runtime)
+    }
+    private func makeUpdatePreview(profile: VPNProfile, filename: String, source: Data, runtime: Data,
+                                   oldSource: Data, oldRuntime: Data?, servers: [String], now: Date) -> ProfileUpdatePreview {
         let previousRuntime = String(decoding: oldRuntime ?? oldSource, as: UTF8.self)
-        return .init(profile: profile, filename: String(file.lastPathComponent.prefix(255)),
-            identityChanged: ProfileHealth.credentialContext(previousRuntime) != ProfileHealth.credentialContext(runtime),
-            contentChanged: oldSource != data || oldRuntime != Data(runtime.utf8),
-            health: ProfileHealth.inspect(runtime: runtime, mode: profile.mode, now: now),
-            previousServers: (try? ProfileSafety.validate(previousRuntime).remoteHosts) ?? [], servers: validated.remoteHosts,
-            source: data, runtime: Data(runtime.utf8), oldSource: oldSource, oldRuntime: oldRuntime)
+        let text = String(decoding: runtime, as: UTF8.self)
+        return .init(profile: profile, filename: filename,
+            identityChanged: ProfileHealth.credentialContext(previousRuntime) != ProfileHealth.credentialContext(text),
+            contentChanged: oldSource != source || (oldRuntime ?? oldSource) != runtime,
+            health: ProfileHealth.inspect(runtime: text, mode: profile.mode, now: now),
+            previousServers: (try? ProfileSafety.validate(previousRuntime).remoteHosts) ?? [], servers: servers,
+            source: source, runtime: runtime, oldSource: oldSource, oldRuntime: oldRuntime)
     }
     /// The receipt is the commit point. Until it is marked committed, failure or
     /// process interruption restores the previous bytes, metadata and history.

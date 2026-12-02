@@ -32,12 +32,16 @@ final class AppModel: ObservableObject {
 
     @Published var showingImportReport = false
     @Published private(set) var importResults: [ProfileImportResult] = []
+    private var importSources: [UUID: URL] = [:]
+    private var importMaterials: [UUID: [String: URL]] = [:]
+    @Published var profileMaterialActionID: UUID?
     @Published private(set) var profileImportInProgress = false
     @Published private(set) var profileExportInProgress = false
     @Published private(set) var profileBackupInProgress = false
     @Published private(set) var profileUpdateInProgress = false
     @Published var profileHealthTarget: VPNProfile?
     @Published var profileUpdateRequested = false
+    var profileRepairRequested = false
     lazy var profileHealth = ProfileHealthController(model: self, store: store, defaults: smartDefaults)
     @Published var showingProfileBackup = false
     @Published private(set) var importCancellationRequested = false
@@ -62,12 +66,17 @@ final class AppModel: ObservableObject {
     private let smartDefaults: UserDefaults
     lazy var smartConnection = SmartConnectionController(model: self, defaults: smartDefaults)
     @Published var showingSmartConnection = false
-    @Published var selectedID: UUID? {
-        didSet {
-            if oldValue != selectedID {
-                username = ""
-                password = ""
-            }
+    @Published private(set) var profileSwitchTargetID: UUID?
+    @Published private var selectedProfileID: UUID?
+    var selectedID: UUID? {
+        get { selectedProfileID }
+        set {
+            guard (profileSwitchTargetID == nil || newValue == profileSwitchTargetID),
+                  newValue != selectedProfileID else { return }
+            selectedProfileID = newValue
+            username = ""
+            password = ""
+            if showingAccountCredentials { showingAccountCredentials = false }
         }
     }
     @Published var rulesUpdatedAt: Date?
@@ -91,7 +100,11 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var showingAccountCredentials = false {
-        didSet { if showingAccountCredentials && !oldValue { quickAccess.openMainWindow() } }
+        didSet {
+            guard showingAccountCredentials != oldValue else { return }
+            if showingAccountCredentials { quickAccess.openMainWindow() }
+            else { credentialsRequest = nil; password = "" }
+        }
     }
     @Published var showingMaintenance = false
     @Published var showingSetup = false
@@ -117,7 +130,7 @@ final class AppModel: ObservableObject {
         profileHealthTarget != nil || showingSmartConnection || showingProfileIndexRecovery ||
         customRuleEditorProfile != nil || showingRouteExplanation || showingTroubleshooting ||
         showingPublicEgress || showingDiagnostics || showingConnectionHistory || showingImportReport ||
-        profileTransferInProgress || maintenanceInProgress || backgroundServicesBusy
+        profileTransferInProgress || maintenanceInProgress || backgroundServicesBusy || profileSwitchTargetID != nil
     }
     var canStartEgressProbe: Bool { !busy && !connecting && !stopping && !maintenanceInProgress && !profileTransferInProgress && !routingModeSwitching }
     var egressContextIdentity: String {
@@ -203,8 +216,10 @@ final class AppModel: ObservableObject {
     private let updater: RuleUpdater
     private let ipv6Updater: APNICIPv6PreviewStore
     private let helper = HelperClient.shared
+    private let connectionOperations: ConnectionOperations?
 
-    init(backgroundServiceDefaults: UserDefaults = .standard, profileStoreRoot: URL? = nil, routingModeService: RoutingModeService? = nil, libraryDefaults: UserDefaults = .standard, smartDefaults: UserDefaults = .standard, routingRuleCacheRoot: URL? = nil) {
+    init(backgroundServiceDefaults: UserDefaults = .standard, profileStoreRoot: URL? = nil, routingModeService: RoutingModeService? = nil, libraryDefaults: UserDefaults = .standard, smartDefaults: UserDefaults = .standard, routingRuleCacheRoot: URL? = nil, connectionOperations: ConnectionOperations? = nil) {
+        self.connectionOperations = connectionOperations
         self.smartDefaults = smartDefaults
         self.libraryDefaults = libraryDefaults
         profileLibrary = ProfileLibraryQuery(sort: ProfileLibrarySort(savedValue: libraryDefaults.string(forKey: "profileLibrarySort")))
@@ -454,7 +469,7 @@ final class AppModel: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let source = root.appendingPathComponent("工作网络.ovpn")
-            try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>\n".write(to: source, atomically: true, encoding: .utf8)
+            try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: source, atomically: true, encoding: .utf8)
             let folder = root.appendingPathComponent("profiles"), fixture = ProfileStore(root: root.appendingPathComponent("profiles"))
             var item = try await fixture.importProfile(from: source)
             item.group = "公司"; item.isFavorite = true; item.mode = .chinaDirect
@@ -523,25 +538,57 @@ final class AppModel: ObservableObject {
         }
         let cancellation = ProfileImportCancellation()
         importCancellation = cancellation; importCancellationRequested = false
-        importResults = []; profileImportInProgress = true; profileMutations += 1
+        importResults = []; importSources = [:]; importMaterials = [:]
+        profileImportInProgress = true; profileMutations += 1
         if presentReport { showingImportReport = true }
         defer { profileImportInProgress = false; profileMutations -= 1; importCancellation = nil; profileHealth.requestRefresh() }
         do {
             importResults = try await ProfileBatchImporter(store: store).run(urls, cancellation: cancellation) { [weak self] results in
                 await self?.receiveImportProgress(results)
             }
+            importSources = Dictionary(uniqueKeysWithValues: zip(importResults.map(\.id), urls))
             try await loadProfiles()
             if let id = importResults.compactMap({ item -> UUID? in
                 if case .imported(let id) = item.status { return id }; return nil
             }).first { selectedID = id }
             if !presentReport {
-                if let first = importResults.first, case .failed(let failure) = first.status { message = failure.summary }
-                else { message = L10n.text("配置已导入。") }
+                switch importResults.first?.status {
+                case .needsMaterials: showingImportReport = true
+                case .failed(let failure): message = failure.summary
+                case .imported: message = L10n.text("配置已导入。")
+                default: break
+                }
             }
         } catch { message = L10n.text("无法完成导入或刷新配置列表，请检查存储权限。") }
     }
+    func provideImportMaterial(_ url: URL, requirement: ProfileMaterialRequirement, resultID: UUID) async {
+        guard showingImportReport, !profileTransferInProgress, !busy, !connecting, !stopping,
+              let position = importResults.firstIndex(where: { $0.id == resultID }),
+              case .needsMaterials(let prompt) = importResults[position].status,
+              prompt.requirements.contains(requirement), let source = importSources[resultID] else { return }
+        importMaterials[resultID, default: [:]][requirement.id] = url
+        let selection = prompt.selecting(importMaterials[resultID] ?? [:], choosing: requirement.id)
+        profileImportInProgress = true; profileMutations += 1
+        importResults[position].status = .importing
+        defer { profileImportInProgress = false; profileMutations -= 1; profileHealth.requestRefresh() }
+        let granted = source.startAccessingSecurityScopedResource()
+        defer { if granted { source.stopAccessingSecurityScopedResource() } }
+        do {
+            let profile = try await store.importProfile(from: source, materials: selection)
+            importResults[position].status = .imported(profile.id)
+            importSources[resultID] = nil; importMaterials[resultID] = nil
+            do { try await loadProfiles(); selectedID = profile.id }
+            catch { message = L10n.text("无法完成导入或刷新配置列表，请检查存储权限。") }
+        } catch let next as ProfileMaterialPrompt {
+            importResults[position].status = .needsMaterials(next)
+        } catch {
+            importResults[position].status = .failed(.classify(error))
+            importSources[resultID] = nil; importMaterials[resultID] = nil
+        }
+    }
+    var canCancelProfileImport: Bool { profileImportInProgress && importCancellation != nil }
     func cancelProfileImport() {
-        guard profileImportInProgress else { return }
+        guard canCancelProfileImport else { return }
         importCancellationRequested = true; importCancellation?.cancel()
     }
     private func receiveImportProgress(_ results: [ProfileImportResult]) { importResults = results }
@@ -550,13 +597,14 @@ final class AppModel: ObservableObject {
         if reviewingIncomingProfiles { incomingProfiles.clear() }
         reviewingIncomingProfiles = false
         showingImportReport = false; importResults = []; importCancellationRequested = false
+        importSources = [:]; importMaterials = [:]
     }
     func showImportReportSnapshot() {
         guard ProcessInfo.processInfo.arguments.contains("--vpnnav-ui-demo-snapshot") else { return }
         importResults = [
             .init(filename: "工作网络.ovpn", status: .imported(UUID())),
             .init(filename: "家庭网络.ovpn", status: .imported(UUID())),
-            .init(filename: "测试节点.ovpn", status: .failed(.material)),
+            .init(filename: "测试节点.ovpn", status: .failed(.material(L10n.text("证书材料缺失、过大或引用不安全")))),
             .init(filename: "备用节点.ovpn", status: .cancelled)
         ]
         showingImportReport = true
@@ -689,7 +737,7 @@ final class AppModel: ObservableObject {
         guard let profile else { return .missing }
         do {
             let text = try await store.runtimeConfig(for: profile)
-            let parsed = try ProfileSafety.validate(text)
+            let parsed = try ProfileSafety.validateForConnection(text)
             try ManagedRoutingPolicy.validate(parsed, mode: mode ?? profile.mode)
             _ = try CustomRuleSet(profile.customRules)
             return .valid
@@ -700,27 +748,12 @@ final class AppModel: ObservableObject {
         catch { message = L10n.format("Cannot open configuration: {0}", [String(describing: error.localizedDescription)]); return nil }
     }
 
-    func saveSource(for profile: VPNProfile, text: String) async -> Bool {
-        guard !maintenanceInProgress, !profileTransferInProgress else { return false }
-        profileUpdateInProgress = true; profileMutations += 1
-        defer { profileUpdateInProgress = false; profileMutations -= 1; profileHealth.requestRefresh() }
-        guard !connected && !connecting else {
-            message = L10n.text("Disconnect before editing a VPN profile.")
-            return false
-        }
-        do {
-            try await store.revise(profile, text: text)
-            profileHistoryRevisions[profile.id] = UUID()
-            try await loadProfiles()
-            if profiles.first(where: { $0.id == profile.id })?.credentialID != profile.credentialID {
-                username = ""; password = ""; KeychainVault.remove(id: profile.credentialID)
-            }
-            message = L10n.text("Configuration saved and previous version archived.")
-            return true
-        } catch {
-            message = L10n.format("Configuration was not saved: {0}", [String(describing: error.localizedDescription)])
-            return false
-        }
+    func saveSource(for profile: VPNProfile, text: String) async throws {
+        guard canUpdateProfile(profile.id) else { throw ProfileUpdateFailure.pending }
+        let preview = try await store.previewEdit(id: profile.id, text: text)
+        guard preview.contentChanged else { throw ProfileUpdateFailure.unchanged }
+        try await applyProfileUpdate(preview)
+        message = L10n.text("Configuration saved and previous version archived.")
     }
 
     func revisions(for profile: VPNProfile) async -> [ProfileRevision] {
@@ -732,20 +765,14 @@ final class AppModel: ObservableObject {
     }
 
     func restoreSource(for profile: VPNProfile, revision: String) async -> Bool {
-        guard !maintenanceInProgress, !profileTransferInProgress else { return false }
-        profileUpdateInProgress = true; profileMutations += 1
-        defer { profileUpdateInProgress = false; profileMutations -= 1; profileHealth.requestRefresh() }
-        guard !connected && !connecting else {
-            message = L10n.text("Disconnect before restoring a VPN profile.")
+        if let reason = profileUpdateBlockReason(profile.id) {
+            message = reason
             return false
         }
         do {
-            try await store.restore(profile, revision: revision)
-            profileHistoryRevisions[profile.id] = UUID()
-            try await loadProfiles()
-            if profiles.first(where: { $0.id == profile.id })?.credentialID != profile.credentialID {
-                username = ""; password = ""; KeychainVault.remove(id: profile.credentialID)
-            }
+            let preview = try await store.previewRestore(id: profile.id, revision: revision)
+            guard preview.contentChanged else { throw ProfileUpdateFailure.unchanged }
+            try await applyProfileUpdate(preview)
             message = L10n.text("Previous configuration restored. The newer version was archived.")
             return true
         } catch {
@@ -1113,130 +1140,281 @@ final class AppModel: ObservableObject {
     var menuStatusSymbol: String {
         connected ? "checkmark.shield.fill" : sessionState == .failed ? "exclamationmark.shield" : connecting ? "arrow.triangle.2.circlepath" : "network"
     }
+    struct ConnectionRequest {
+        let profile: VPNProfile
+        let text: String
+        let rules: String
+        let credentials: KeychainVault.Credentials
+        let preferences: SessionPreferences
+        let attemptID: UUID
+    }
+
+    struct ConnectionOperations {
+        let snapshot: () async -> SessionReport?
+        let disconnect: (QuickAccessSession) async -> String
+        let connect: (ConnectionRequest) async -> String
+    }
+
+    private struct ConnectionProfile {
+        let profile: VPNProfile
+        let validated: ValidatedProfile
+        let ruleText: String
+        let customRules: [CustomRouteRule]?
+    }
+
+    private struct CredentialsRequest {
+        let target: VPNProfile
+        let previousSession: QuickAccessSession?
+    }
+    private var credentialsRequest: CredentialsRequest?
+    var requestingSwitchCredentials: Bool { credentialsRequest?.previousSession != nil }
+
+    private enum ConnectionPreparationError: Error, LocalizedError {
+        case invalidCredentials, missingRules
+        var errorDescription: String? {
+            switch self {
+            case .invalidCredentials: return L10n.text("用户名或密码包含不支持的字符，或超过长度限制。")
+            case .missingRules: return L10n.text("请先下载或导入中国 IPv4 规则。")
+            }
+        }
+    }
+
+    private func prepareConnection(_ profile: VPNProfile) async throws -> ConnectionProfile {
+        let text = try await store.runtimeConfig(for: profile)
+        let validated: ValidatedProfile
+        do { validated = try ProfileSafety.validateForConnection(text) }
+        catch let validation as ProfileValidationError {
+            if case .unsupported = validation {
+                // A legacy runtime may still contain unresolved file references.
+                do { _ = try await store.previewMaterialRepair(id: profile.id) }
+                catch let prompt as ProfileMaterialPrompt { throw prompt }
+                catch { throw validation }
+            }
+            throw validation
+        }
+        try ManagedRoutingPolicy.validate(validated, mode: profile.mode)
+        let custom = profile.mode == .original ? nil : try CustomRuleSet(profile.customRules).rules
+        var ruleText = ""
+        if profile.mode == .chinaDirect {
+            try await bootstrapRuleCache()
+            try await reloadRuleCache()
+            guard let rules, rules.routes.count >= 100 else { throw ConnectionPreparationError.missingRules }
+            if let ipv6Preview, ipv6Preview.routes.count < 100 { throw DualStackError.missingRules }
+            ruleText = routingRuleText(rules, ipv6: ipv6Preview)
+            _ = try RoutingRuleBundle.decoded(ruleText)
+        }
+        return ConnectionProfile(profile: profile, validated: validated, ruleText: ruleText, customRules: custom)
+    }
+
+    private func prepareCredentials(for target: ConnectionProfile, automatically: Bool = false,
+                                    entered: KeychainVault.Credentials? = nil) throws -> KeychainVault.Credentials? {
+        guard target.validated.requestsCredentials else { return .init(username: "", password: "") }
+        let credentials: KeychainVault.Credentials
+        if automatically {
+            guard rememberCredentials, let secret = KeychainVault.load(id: target.profile.credentialID, allowInteraction: false),
+                  ManagementCredentialPolicy.allows(username: secret.username, password: secret.password, credentialsRequired: true) else {
+                throw SmartConnectionError.needsCredentials
+            }
+            return secret
+        } else if let entered {
+            credentials = entered
+        } else {
+            if rememberCredentials, let secret = KeychainVault.load(id: target.profile.credentialID) {
+                if username.isEmpty { username = secret.username }
+                if password.isEmpty && username == secret.username { password = secret.password }
+            }
+            credentials = .init(username: username, password: password)
+        }
+        guard !credentials.username.isEmpty, !credentials.password.isEmpty else { return nil }
+        guard ManagementCredentialPolicy.allows(username: credentials.username, password: credentials.password, credentialsRequired: true) else {
+            throw ConnectionPreparationError.invalidCredentials
+        }
+        if rememberCredentials { try KeychainVault.store(credentials, id: target.profile.credentialID) }
+        return credentials
+    }
+
+    func submitAccountCredentials() async {
+        guard showingAccountCredentials, let request = credentialsRequest else { return }
+        let entered = KeychainVault.Credentials(username: username, password: password)
+        showingAccountCredentials = false
+        guard selected == request.target else { return }
+        if let session = request.previousSession {
+            await switchToSelected(expectedSession: session, entered: entered)
+        } else {
+            await connectSelected(automatically: false, automationPermit: nil, entered: entered)
+        }
+    }
+
+    private func presentPreparationError(_ error: Error, for id: UUID, automatically: Bool = false) {
+        let description = error.localizedDescription
+        var repair = error is ProfileMaterialPrompt
+        if let failure = error as? ProfileMaterialError, case .required = failure { repair = true }
+        profileMaterialActionID = !automatically && repair ? id : nil
+        message = automatically ? description : L10n.format("配置未通过检查：{0}", [description])
+        if profileMaterialActionID != nil { quickAccess.openMainWindow() }
+    }
+
+    private var connectionUIAvailable: Bool {
+        !showingLanguageSettings && !showingKeyboardHelp && !showingPublicEgress && !showingConnectionHistory &&
+            !showingAccountCredentials && profileHealthTarget == nil && !maintenanceInProgress &&
+            !profileTransferInProgress && !showingImportReport && !routingModeSwitching && !backgroundServicesBusy
+    }
+
     func connectSelected(automatically: Bool = false, automationPermit: (() async -> Bool)? = nil) async {
+        await connectSelected(automatically: automatically, automationPermit: automationPermit, entered: nil)
+    }
+
+    private func connectSelected(automatically: Bool, automationPermit: (() async -> Bool)?, entered: KeychainVault.Credentials?) async {
         if automatically {
             guard await automationPermit?() == true,
                   !smartConnectionContext().occupied, helperStateVerified, helper.installationStatus == .enabled,
                   sessionState == .disconnected, activeProfileID == nil, !networkRecoveryRequired, !firewallRecoveryRequired else { return }
         } else { smartConnection.cancelPending() }
-        guard !showingLanguageSettings && !showingKeyboardHelp && !showingPublicEgress, !showingConnectionHistory, profileHealthTarget == nil, !maintenanceInProgress, !profileTransferInProgress, !showingImportReport else { return }
+        guard connectionUIAvailable else { return }
         if BuildChannel.isLocal, LocalInstallation.isInstallationPending {
             message = helper.localInstallationIssue; if !automatically { showingSetup = true }; return
         }
         guard !busy, !connecting, !connected, !stopping, let selected else { return }
-        smartConnection.willStartConnection()
-        statusEpoch &+= 1
-        let attempt = UUID(); connectionAttempt = attempt
-        connectionStatus = L10n.text("connecting: 正在准备连接")
-        busy = true
+        let attempt = beginConnection()
         defer { if connectionAttempt == attempt { busy = false } }
-        localEvents.append(.starting)
         do {
-            let text = try await store.runtimeConfig(for: selected)
-            let validated = try ProfileSafety.validateForConnection(text)
-            try ManagedRoutingPolicy.validate(validated, mode: selected.mode)
-            if selected.mode == .chinaDirect { try await bootstrapRuleCache(); try await reloadRuleCache() }
-            if selected.mode == .chinaDirect && rules == nil {
-                message = L10n.text("请先下载或导入中国 IPv4 规则。")
-                connectionStatus = L10n.text("failed: 缺少中国 IPv4 规则")
-                return
-            }
-            guard connectionAttempt == attempt, selectedID == selected.id else {
+            let target = try await prepareConnection(selected)
+            guard connectionAttempt == attempt, self.selected == selected else {
                 if connectionAttempt == attempt { connectionStatus = L10n.text("disconnected: 所选配置已改变") }
                 return
             }
-            var connectionUsername = username, connectionPassword = password
-            if automatically {
-                guard await automationPermit?() == true else { throw SmartConnectionError.cancelled }
-                connectionUsername = ""; connectionPassword = ""
-                if validated.requestsCredentials {
-                    guard rememberCredentials, let secret = KeychainVault.load(id: selected.credentialID, allowInteraction: false),
-                          !secret.username.isEmpty, !secret.password.isEmpty else { throw SmartConnectionError.needsCredentials }
-                    connectionUsername = secret.username; connectionPassword = secret.password
-                }
-            } else {
-                if rememberCredentials, let secret = KeychainVault.load(id: selected.credentialID) {
-                    if username.isEmpty { username = secret.username }
-                    if password.isEmpty && username == secret.username { password = secret.password }
-                }
-                if validated.requestsCredentials && (username.isEmpty || password.isEmpty) {
-                    connectionStatus = L10n.text("disconnected: 等待输入身份验证信息")
-                    showingAccountCredentials = true
-                    return
-                }
-                if rememberCredentials && !password.isEmpty {
-                    try KeychainVault.store(.init(username: username, password: password), id: selected.credentialID)
-                }
-                connectionUsername = username; connectionPassword = password
+            if automatically, await automationPermit?() != true { throw SmartConnectionError.cancelled }
+            guard let credentials = try prepareCredentials(for: target, automatically: automatically, entered: entered) else {
+                connectionStatus = L10n.text("disconnected: 等待输入身份验证信息")
+                credentialsRequest = .init(target: selected, previousSession: nil)
+                showingAccountCredentials = true
+                return
             }
-            if selected.mode == .chinaDirect { try await reloadRuleCache() }
-            let rulesText = selected.mode == .chinaDirect ? routingRuleText() : ""
-            guard connectionAttempt == attempt else { return }
             if automatically {
-                guard await automationPermit?() == true, selectedID == selected.id, profiles.contains(selected),
+                guard await automationPermit?() == true, connectionAttempt == attempt, self.selected == selected,
                       !smartConnectionContext(preparingAutomatic: true).occupied,
                       helperStateVerified, helper.installationStatus == .enabled,
                       activeProfileID == nil, !networkRecoveryRequired, !firewallRecoveryRequired else { throw SmartConnectionError.cancelled }
             }
-            var connectionPreferences = sessionPreferences
-            connectionPreferences.customRules = selected.mode == .original ? nil : try CustomRuleSet(selected.customRules).rules
-            connectionHistory.observe(.begin(profileID: selected.id, attemptID: attempt))
-            pendingManualFailureAttempt = automatically ? nil : attempt
-            let result = await helper.connect(profile: text, profileID: selected.id,
-                                              mode: selected.mode, rules: rulesText,
-                                              username: connectionUsername, password: connectionPassword, preferences: connectionPreferences, attemptID: attempt)
-            guard connectionAttempt == attempt else { return }
-            if !automatically { password = "" } // Automatic attempts never mutate credential drafts.
-            if result.hasPrefix("ERROR:") {
-                pendingManualFailureAttempt = nil
-                connectionHistory.observe(.requestFailed(attemptID: attempt))
-                message = result
-                connectionStatus = "failed: \(result)"
-            } else { await refreshConnectionStatus() }
+            await startPrepared(target, credentials: credentials, attempt: attempt, automatically: automatically)
         } catch {
             guard connectionAttempt == attempt else { return }
             if !automatically { password = "" }
             if automatically, let smartError = error as? SmartConnectionError, case .cancelled = smartError {
                 connectionStatus = L10n.text("disconnected: 自动连接条件已改变")
             } else {
-                message = automatically ? error.localizedDescription : L10n.format("配置未通过检查：{0}", [String(describing: error.localizedDescription)])
+                presentPreparationError(error, for: selected.id, automatically: automatically)
                 connectionStatus = L10n.text("failed: 连接准备未完成")
             }
         }
     }
-    func switchToSelected(expectedSession: QuickAccessSession? = nil) async {
-        guard !maintenanceInProgress, !profileTransferInProgress, !showingImportReport else { return }
-        guard !busy, let selected, connected, activeProfileID != selected.id else { return }
+
+    private func beginConnection() -> UUID {
+        profileMaterialActionID = nil
+        smartConnection.willStartConnection()
+        statusEpoch &+= 1
+        let attempt = UUID(); connectionAttempt = attempt
+        connectionStatus = L10n.text("connecting: 正在准备连接")
         busy = true
-        if let expectedSession {
-            guard let report = await helper.sessionReport(), expectedSession.matches(report),
-                  selectedID == selected.id, profiles.contains(where: { $0.id == selected.id }) else {
-                busy = false
-                message = L10n.text("连接状态或所选配置已改变，未执行切换。")
-                await refreshConnectionStatus()
+        localEvents.append(.starting)
+        return attempt
+    }
+
+    private func startPrepared(_ target: ConnectionProfile, credentials: KeychainVault.Credentials, attempt: UUID,
+                               automatically: Bool = false) async {
+        var preferences = sessionPreferences
+        preferences.customRules = target.customRules
+        connectionHistory.observe(.begin(profileID: target.profile.id, attemptID: attempt))
+        pendingManualFailureAttempt = automatically ? nil : attempt
+        let result: String
+        if let connectionOperations {
+            result = await connectionOperations.connect(.init(profile: target.profile, text: target.validated.text,
+                rules: target.ruleText, credentials: credentials, preferences: preferences, attemptID: attempt))
+        } else {
+            result = await helper.connect(profile: target.validated.text, profileID: target.profile.id,
+                mode: target.profile.mode, rules: target.ruleText, username: credentials.username,
+                password: credentials.password, preferences: preferences, attemptID: attempt)
+        }
+        guard connectionAttempt == attempt else { return }
+        if !automatically { password = "" }
+        if result.hasPrefix("ERROR:") {
+            pendingManualFailureAttempt = nil
+            connectionHistory.observe(.requestFailed(attemptID: attempt))
+            message = result
+            connectionStatus = "failed: \(result)"
+        } else if let connectionOperations {
+            if let report = await connectionOperations.snapshot(), connectionAttempt == attempt { applyVerifiedSessionReport(report) }
+        } else { await refreshConnectionStatus() }
+    }
+
+    func switchToSelected(expectedSession: QuickAccessSession? = nil) async {
+        await switchToSelected(expectedSession: expectedSession, entered: nil)
+    }
+
+    private func switchToSelected(expectedSession: QuickAccessSession?, entered: KeychainVault.Credentials?) async {
+        guard connectionUIAvailable, !disconnectRequestInFlight, !busy, let selected, let session = quickAccessSession,
+              session.profileID != selected.id else { return }
+        guard expectedSession == nil || expectedSession == session else {
+            message = L10n.text("连接状态或所选配置已改变，未执行切换。"); return
+        }
+        if BuildChannel.isLocal, LocalInstallation.isInstallationPending {
+            message = helper.localInstallationIssue; showingSetup = true; return
+        }
+        smartConnection.cancelPending()
+        let epoch = statusEpoch
+        busy = true
+        defer { if statusEpoch == epoch { busy = false } }
+        let prepared: ConnectionProfile
+        let credentials: KeychainVault.Credentials
+        do {
+            prepared = try await prepareConnection(selected)
+            guard statusEpoch == epoch, quickAccessSession == session, self.selected == selected, connectionUIAvailable else { return }
+            guard let value = try prepareCredentials(for: prepared, entered: entered) else {
+                credentialsRequest = .init(target: selected, previousSession: session)
+                showingAccountCredentials = true
                 return
             }
-        }
-        smartConnection.expectDisconnect()
-        let response: String
-        if let expectedSession { response = await helper.disconnectSession(expectedSession) }
-        else { response = await helper.disconnect() }
-        if response != "Disconnected" {
-            busy = false
-            message = L10n.format("Cannot switch profiles until the old VPN has fully exited: {0}", [String(describing: response)])
+            credentials = value
+        } catch {
+            guard statusEpoch == epoch, self.selected == selected else { return }
+            password = ""
+            presentPreparationError(error, for: selected.id)
             return
         }
-        await refreshConnectionStatus()
-        if !connectionStatus.hasPrefix("disconnected:") {
-            busy = false
+        guard let report = await switchSnapshot(), session.matches(report), !report.requiresNetworkRecovery, statusEpoch == epoch,
+              quickAccessSession == session, self.selected == selected, connectionUIAvailable else {
+            if statusEpoch == epoch { message = L10n.text("连接状态或所选配置已改变，未执行切换。") }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        profileSwitchTargetID = prepared.profile.id
+        defer { profileSwitchTargetID = nil }
+        smartConnection.expectDisconnect()
+        let response: String
+        if let connectionOperations { response = await connectionOperations.disconnect(session) }
+        else { response = await helper.disconnectSession(session) }
+        guard statusEpoch == epoch, !Task.isCancelled else { return }
+        guard response == "Disconnected" else {
+            message = L10n.format("Cannot switch profiles until the old VPN has fully exited: {0}", [response])
+            return
+        }
+        guard let stopped = await switchSnapshot(), statusEpoch == epoch, !Task.isCancelled else {
+            if statusEpoch == epoch { message = L10n.text("The old VPN did not finish disconnecting. Profile switch cancelled.") }
+            return
+        }
+        applyVerifiedSessionReport(stopped)
+        guard stopped.state == .disconnected, stopped.activeProfileID == nil, !stopped.requiresNetworkRecovery, !stopped.firewallActive else {
             message = L10n.text("The old VPN did not finish disconnecting. Profile switch cancelled.")
             return
         }
-        busy = false
-        guard selectedID == selected.id, profiles.contains(where: { $0.id == selected.id }) else {
-            message = L10n.text("所选配置已改变，原 VPN 已安全断开，请重新选择连接。"); return
-        }
-        await connectSelected()
+        let attempt = beginConnection()
+        defer { if connectionAttempt == attempt { busy = false } }
+        await startPrepared(prepared, credentials: credentials, attempt: attempt)
+    }
+
+    private func switchSnapshot() async -> SessionReport? {
+        if let connectionOperations { return await connectionOperations.snapshot() }
+        return await helper.sessionReport()
     }
     var quickAccessSession: QuickAccessSession? {
         guard connected, let profileID = activeProfileID, let attemptID = helperAttemptID else { return nil }
@@ -1440,33 +1618,76 @@ final class AppModel: ObservableObject {
         !networkRecoveryRequired && !firewallRecoveryRequired && !maintenanceInProgress && !backgroundServicesBusy && !busy
     }
     var canRestoreProfileBackup: Bool { canUseProfileBackup && backupSessionSafe }
-    func canUpdateProfile(_ id: UUID) -> Bool { canRestoreProfileBackup && profiles.contains(where: { $0.id == id }) }
-    func showProfileHealth(_ id: UUID, updating: Bool = false) {
-        guard !profileTransferInProgress, let profile = profiles.first(where: { $0.id == id }) else { return }
-        quickAccess.hide(); smartConnection.cancelPending()
-        profileUpdateRequested = updating; profileHealthTarget = profile
+    private enum ProfileUpdateSession: Equatable {
+        case idle, other(QuickAccessSession)
     }
-    func previewProfileUpdate(id: UUID, from url: URL) async throws -> ProfileUpdatePreview {
+
+    private func profileUpdateSession(_ id: UUID) -> ProfileUpdateSession? {
+        guard helperStateVerified, !overviewRecoveryNeeded, !disconnectRequestInFlight else { return nil }
+        switch sessionState {
+        case .disconnected, .failed:
+            return activeProfileID == nil && !firewallActive ? .idle : nil
+        case .connected:
+            guard let session = quickAccessSession, session.profileID != id else { return nil }
+            return .other(session)
+        default: return nil
+        }
+    }
+
+    func profileUpdateBlockReason(_ id: UUID) -> String? {
+        guard profiles.contains(where: { $0.id == id }) else { return ProfileUpdateFailure.stale.localizedDescription }
+        if !helperStateVerified { return L10n.text("暂时无法核验 VPN 会话，请稍后重试。") }
+        if overviewRecoveryNeeded { return L10n.text("请先完成网络恢复，再保存配置。") }
+        if id == activeProfileID { return L10n.text("此配置正在使用，请断开它后再保存。") }
+        if !canUseProfileBackup || profileUpdateSession(id) == nil {
+            return L10n.text("请等待当前操作完成后再保存配置。")
+        }
+        return nil
+    }
+
+    func canUpdateProfile(_ id: UUID) -> Bool { profileUpdateBlockReason(id) == nil }
+
+    func showProfileHealth(_ id: UUID, updating: Bool = false, repairing: Bool = false) {
+        guard profileSwitchTargetID == nil, !profileTransferInProgress,
+              let profile = profiles.first(where: { $0.id == id }) else { return }
+        quickAccess.hide(); smartConnection.cancelPending()
+        profileUpdateRequested = updating || repairing; profileRepairRequested = repairing; profileHealthTarget = profile
+    }
+    func previewProfileUpdate(id: UUID, from url: URL?, materials: ProfileMaterialSelection? = nil) async throws -> ProfileUpdatePreview {
         guard canUseProfileBackup else { throw ProfileUpdateFailure.pending }
         profileUpdateInProgress = true; profileMutations += 1
         defer { profileUpdateInProgress = false; profileMutations -= 1 }
-        let result = try await store.previewUpdate(id: id, from: url)
+        let result: ProfileUpdatePreview
+        if let url { result = try await store.previewUpdate(id: id, from: url, materials: materials) }
+        else { result = try await store.previewMaterialRepair(id: id, materials: materials) }
         try Task.checkCancellation()
         return result
     }
     func applyProfileUpdate(_ preview: ProfileUpdatePreview) async throws {
-        guard canUpdateProfile(preview.profile.id) else { throw ProfileUpdateFailure.pending }
+        let id = preview.profile.id
+        guard canUpdateProfile(id), let expectedSession = profileUpdateSession(id) else { throw ProfileUpdateFailure.pending }
+        let epoch = statusEpoch
         profileHealth.invalidate()
         profileUpdateInProgress = true; profileMutations += 1; smartConnection.cancelPending()
         defer { profileUpdateInProgress = false; profileMutations -= 1; profileHealth.requestRefresh() }
-        await refreshConnectionStatus(); try Task.checkCancellation()
-        guard backupSessionSafe else { throw ProfileUpdateFailure.pending }
+        if connectionOperations != nil || helper.installationStatus == .enabled {
+            let latest = await switchSnapshot()
+            guard statusEpoch == epoch, !disconnectRequestInFlight else { throw ProfileUpdateFailure.sessionChanged }
+            guard let report = latest else { helperStateVerified = false; throw ProfileUpdateFailure.pending }
+            applyVerifiedSessionReport(report)
+        } else {
+            guard expectedSession == .idle, !helperPollingPaused else { throw ProfileUpdateFailure.pending }
+            await refreshConnectionStatus()
+        }
+        try Task.checkCancellation()
+        guard statusEpoch == epoch, profileUpdateSession(id) == expectedSession else { throw ProfileUpdateFailure.sessionChanged }
         let updated = try await store.applyUpdate(preview)
         if let position = profiles.firstIndex(where: { $0.id == updated.id }) { profiles[position] = updated }
         profileSizes[updated.id] = preview.sourceByteCount
         profileHistoryRevisions[updated.id] = UUID()
         if preview.identityChanged {
-            username = ""; password = ""; KeychainVault.remove(id: preview.profile.credentialID)
+            if selectedID == updated.id { username = ""; password = "" }
+            KeychainVault.remove(id: preview.profile.credentialID)
         }
     }
     private func backupWork<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {

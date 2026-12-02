@@ -5,7 +5,6 @@ import VPNNavigatorCore
 
 struct AccountCredentialsView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(L10n.text("身份验证")).font(.system(size: 24, weight: .bold))
@@ -14,9 +13,11 @@ struct AccountCredentialsView: View {
             SecureField(L10n.text("密码"), text: $model.password).textFieldStyle(.plain).referenceInput()
             Toggle(L10n.text("在此 Mac 的 Keychain 中保存用户名与密码"), isOn: $model.rememberCredentials)
             HStack {
-                Button(L10n.text("取消")) { model.password = ""; dismiss() }.buttonStyle(ReferenceSecondaryButton())
+                Button(L10n.text("取消")) { model.showingAccountCredentials = false }.buttonStyle(ReferenceSecondaryButton())
                 Spacer()
-                Button(L10n.text("连接")) { dismiss(); Task { await model.connectSelected() } }
+                Button(model.requestingSwitchCredentials ? L10n.text("切换配置") : L10n.text("连接")) {
+                    Task { await model.submitAccountCredentials() }
+                }
                     .buttonStyle(ReferencePrimaryButton()).disabled(model.username.isEmpty || model.password.isEmpty)
             }
         }.padding(24).frame(width: 460).background(GlassAtmosphere())
@@ -168,7 +169,12 @@ struct SetupAssistantView: View {
         .padding(24).frame(width: 660)
         .background(GlassAtmosphere(onWindow: { $0.preventsApplicationTerminationWhenModal = false }))
         .fileImporter(isPresented: $importing, allowedContentTypes: [.init(filenameExtension: "ovpn")!]) { result in
-            if case .success(let url) = result { Task { await model.importFile(url) } }
+            if case .success(let url) = result {
+                Task {
+                    await model.importFile(url)
+                    if model.showingImportReport { dismiss() }
+                }
+            }
         }
         .task { await model.refreshConnectionStatus() }
         .task(id: model.helperStatus + (model.installationIssue ?? "")) { await refreshSignature() }

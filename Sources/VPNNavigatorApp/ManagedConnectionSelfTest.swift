@@ -16,6 +16,7 @@ enum ManagedConnectionSelfTest {
         let switchRoundTrip: Bool
         let expectStartupFailure: Bool?
         let disconnectRoundTrip: Bool?
+        let switchProfile: Bool?
     }
     static func run() async throws {
         guard BuildChannel.isLocal, ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
@@ -117,6 +118,36 @@ enum ManagedConnectionSelfTest {
             await model.connectSelected()
             try await verify(model, mode: request.mode)
             print("PASS: real manual Disconnect stays in stopping during route recovery, then reconnects cleanly without an error banner.")
+        }
+        if request.switchProfile == true {
+            guard let previous = model.quickAccessSession, previous.profileID == profile.id,
+                  let previouslyActive = await HelperClient.shared.sessionReport(), previous.matches(previouslyActive) else {
+                throw Failure.check("verified profile A session")
+            }
+            let targetFile = root.appendingPathComponent("Profile-B.ovpn")
+            let source = try ProfileFileIO.read(URL(fileURLWithPath: request.profilePath))
+            try ProfileFileIO.write(source, to: targetFile)
+            await model.importFile(targetFile)
+            guard let result = model.importResults.first, case .imported(let targetID) = result.status,
+                  targetID != profile.id, model.selectedID == targetID else { throw Failure.check("profile B import") }
+            model.clearImportReport()
+            model.message = nil
+            if let problem = await model.saveCustomRules(for: targetID, original: [], draft: request.customRules) {
+                throw Failure.check("profile B custom rules: " + problem)
+            }
+            await model.setMode(request.mode, for: targetID)
+            guard model.selected?.mode == request.mode, model.quickAccessSession == previous, model.message == nil else {
+                throw Failure.check("prepare profile B beside active profile A")
+            }
+            await model.switchToSelected(expectedSession: previous)
+            try await verify(model, mode: request.mode)
+            guard let next = model.quickAccessSession, next.profileID == targetID, next.attemptID != previous.attemptID,
+                  let active = await HelperClient.shared.sessionReport(), next.matches(active),
+                  active.customRuleDigest == previouslyActive.customRuleDigest,
+                  active.customRuleCount == previouslyActive.customRuleCount else {
+                throw Failure.check("verified profile B session and route plan")
+            }
+            print("PASS: installed application replaced profile A with profile B and verified a new TLS attempt with the expected route plan.")
         }
         guard let report = await HelperClient.shared.sessionReport(), report.state == .connected,
               report.routingMode == request.mode, !report.requiresNetworkRecovery else { throw Failure.check("final authenticated session report") }

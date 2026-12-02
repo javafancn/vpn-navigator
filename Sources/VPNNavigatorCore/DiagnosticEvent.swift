@@ -18,7 +18,7 @@ public enum DiagnosticCode: String, Codable, Sendable {
         case .cancelled: return L10n.text("用户取消连接")
         case .timeout: return L10n.text("连接或认证超时，请检查服务器及网络")
         case .authentication: return L10n.text("认证失败，请检查用户名、密码或认证方式")
-        case .certificate: return L10n.text("证书或私钥校验失败，请检查有效期与配置")
+        case .certificate: return L10n.text("证书或私钥校验失败，请检查材料、有效期和解锁密码")
         case .tls: return L10n.text("TLS 协商失败，请检查证书、服务端和网络")
         case .dns: return L10n.text("服务器名称解析或 DNS 配置失败")
         case .transport: return L10n.text("连接传输失败，请检查地址、端口及网络")
@@ -59,7 +59,15 @@ public enum OpenVPNLogClassifier {
         // Malformed/terminal failures are logged by the management callback.
         if text.contains("AUTH_FAILED") && text.contains("CRV1:") { return nil }
         if text.contains("AUTH_FAILED") || text.contains("AUTHENTICATION FAILED") { return .authentication }
-        if text.contains("VERIFY ERROR") || text.contains("CANNOT LOAD PRIVATE KEY") || text.contains("CERTIFICATE HAS EXPIRED") || text.contains("CANNOT LOAD CERTIFICATE") || text.contains("CANNOT LOAD CA CERTIFICATE") || text.contains("CA MD TOO WEAK") || text.contains("EE KEY TOO SMALL") || text.contains("CA KEY TOO SMALL") { return .certificate }
+        let certificateFailures = [
+            "VERIFY ERROR", "CANNOT LOAD PRIVATE KEY", "CERTIFICATE HAS EXPIRED", "CANNOT LOAD CERTIFICATE",
+            "CANNOT LOAD INLINE CERTIFICATE", "CANNOT LOAD CA CERTIFICATE", "CA MD TOO WEAK", "EE KEY TOO SMALL",
+            "CA KEY TOO SMALL", "ERROR READING INLINE PKCS#12", "ERROR READING PKCS#12", "DECODING PKCS12 FAILED",
+            "CANNOT USE CERTIFICATE", "CANNOT USE PRIVATE KEY", "PRIVATE KEY DOES NOT MATCH THE CERTIFICATE",
+            "PRIVATE KEY PASSWORD VERIFICATION FAILED", "ALERT CERTIFICATE REQUIRED", "KEY VALUES MISMATCH",
+            "INVALID TLS-CRYPT-V2 CLIENT KEY FORMAT", "INSUFFICIENT KEY MATERIAL"
+        ]
+        if certificateFailures.contains(where: text.contains) { return .certificate }
         if text.contains("OPTIONS ERROR:") || text.contains("UNRECOGNIZED OPTION") || text.contains("ERROR OPENING CONFIGURATION FILE") { return .configuration }
         if text.contains("TLS ERROR") || text.contains("TLS KEY NEGOTIATION FAILED") { return .tls }
         if text.contains("RESOLVE: CANNOT RESOLVE") || text.contains("DNS-UPDOWN FAILED") { return .dns }

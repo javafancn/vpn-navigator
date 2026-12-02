@@ -26,8 +26,8 @@ public struct OpenVPNStartupLog: Sendable {
         droppingLine = false
     }
     private mutating func classifyPending() {
-        guard failure == nil, !pending.isEmpty,
-              let line = String(data: pending, encoding: .utf8) else { return }
-        failure = OpenVPNLogClassifier.classify(line)
+        guard !pending.isEmpty, let line = String(data: pending, encoding: .utf8),
+              let code = OpenVPNLogClassifier.classify(line) else { return }
+        if failure == nil || (failure == .tls && code == .certificate) { failure = code }
     }
 }

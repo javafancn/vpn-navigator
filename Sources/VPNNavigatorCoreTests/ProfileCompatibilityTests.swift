@@ -3,7 +3,7 @@ import XCTest
 
 final class ProfileCompatibilityTests: XCTestCase {
     // Entirely synthetic; no uploaded endpoints, names, keys or certificates.
-    private let base = "client\ndev tun\nproto udp\nremote fixture.example 1194\nauth-user-pass\n<ca>\nSYNTHETIC_CA\n</ca>\n"
+    private let base = "client\ndev tun\nproto udp\nremote fixture.example 1194\nauth-user-pass\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\n"
     private let hints = "ignore-unknown-option block-outside-dns\nsetenv opt block-outside-dns # Windows-only DNS hint\n"
 
     func testExplicitServerTimeoutAndTCPNoDelayHaveStrictParameters() throws {

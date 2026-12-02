@@ -127,11 +127,11 @@ def exercise_managed(run, folder, probe, config, profile, port, start_server, st
     run(['sudo', '-n', '/usr/bin/install', '-m', '600', marker_source, trace_marker])
     ccd.write_text(original_ccd + 'iroute 198.18.254.99 255.255.255.255\n')
     try:
-        # A lexically valid/allowed profile with an invalid TLS version
-        # parameter exits before management initialization. Use the real app,
+        # The engine resolves cipher availability during option processing.
+        # An unavailable cipher exits before management initialization. Use the real app,
         # bundled engine and normal validation in all three routing modes.
         bad_profile = folder / 'startup-options-error.ovpn'
-        bad_profile.write_text(profile + '\ntls-version-min 9.9\n'); bad_profile.chmod(0o600)
+        bad_profile.write_text(profile + '\ndata-ciphers VPNNAV-CI-UNAVAILABLE-CIPHER\n'); bad_profile.chmod(0o600)
         for mode in ['Original', 'Full VPN', 'China Direct']:
             case = folder / 'startup-failure-case.json'
             report_path = folder / 'startup-failure-report.json'
@@ -187,14 +187,18 @@ def exercise_managed(run, folder, probe, config, profile, port, start_server, st
                     start_server()
                     case = folder / 'managed-case.json'
                     report_path = folder / 'managed-report.json'
+                    profile_switch = protocol == 'udp' and dns_kind == 'legacy' and mode == 'Full VPN'
                     case.write_text(json.dumps({'profilePath': str(profile_path), 'rulesPath': str(rules),
                         'reportPath': str(report_path), 'mode': mode, 'customRules': exceptions,
                         'switchRoundTrip': mode == 'Full VPN',
+                        'switchProfile': profile_switch,
                         'disconnectRoundTrip': protocol == 'udp' and dns_kind == 'legacy' and mode == 'China Direct'})); case.chmod(0o600)
                     run(['sudo', '-n', 'cp', app_approval, MANIFEST])
                     try:
                         result = run([APP, '--vpnnav-local-managed-connect', case], timeout=300)
                         print(result.stdout, end='', flush=True)
+                        if profile_switch:
+                            assert 'installed application replaced profile A with profile B' in result.stdout
                         metric = re.search(r'METRIC: connection mode=.+ seconds=([0-9.]+)', result.stdout)
                         assert metric, 'Connection timing evidence missing'
                         timings.setdefault(mode, []).append(float(metric[1]))

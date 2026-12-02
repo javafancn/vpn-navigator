@@ -12,16 +12,18 @@ public enum ManagedRoutingPolicy {
 
     public static func validate(_ profile: ValidatedProfile, mode: RoutingMode) throws {
         guard mode != .original else { return }
-        var insideInlineBlock = false
-        for (offset, line) in profile.text.components(separatedBy: .newlines).enumerated() {
+        var inlineTag: String?
+        for (offset, line) in ProfileSafety.lines(profile.text).enumerated() {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("<") && trimmed.hasSuffix(">") {
-                if trimmed.hasPrefix("</") { insideInlineBlock = false }
-                else { insideInlineBlock = true }
+            if let tag = inlineTag {
+                if trimmed == "</\(tag)>" { inlineTag = nil }
                 continue
             }
-            guard !insideInlineBlock,
-                  !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix(";") else { continue }
+            if trimmed.hasPrefix("<") && trimmed.hasSuffix(">") {
+                inlineTag = String(trimmed.dropFirst().dropLast())
+                continue
+            }
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix(";") else { continue }
             let tokens = try OpenVPNOptionLexer.tokens(trimmed)
             guard let directive = tokens.first else { continue }
             if blockedClientOptions.contains(String(directive)) {

@@ -24,7 +24,7 @@ enum RoutingToolsSelfTest {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let source = root.appendingPathComponent("fixture.ovpn")
-        try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>\n".write(to: source, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: source, atomically: true, encoding: .utf8)
         let model = AppModel(profileStoreRoot: root.appendingPathComponent("profiles"))
         await model.importFile(source); model.clearImportReport(); model.message = nil
         guard let original = model.selected else { throw Failure.check }

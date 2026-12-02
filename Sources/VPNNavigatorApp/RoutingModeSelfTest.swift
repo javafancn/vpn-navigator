@@ -28,7 +28,7 @@ enum RoutingModeSelfTest {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("fixture.ovpn")
-        try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>\n".write(to: file, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: file, atomically: true, encoding: .utf8)
         let service = Service()
         let storeRoot = root.appendingPathComponent("profiles")
         let rulesRoot = root.appendingPathComponent("Rules")

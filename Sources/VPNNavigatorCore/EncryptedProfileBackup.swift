@@ -49,11 +49,20 @@ public struct ProfileBackupSnapshot: Codable, Equatable, Sendable {
         guard createdAt.timeIntervalSince1970.isFinite, entries.count <= 1000,
               Set(entries.map { $0.profile.id }).count == entries.count, revisionCount <= 10_000 else { throw ProfileBackupFailure.limits }
         var bytes = 0
-        func configuration(_ value: String, runtime: Bool) throws {
+        func configuration(_ value: String, runtime: Bool, historical: Bool = false) throws {
             guard !value.isEmpty, value.utf8.count <= 2_000_000 else { throw ProfileBackupFailure.invalidContents }
             bytes += value.utf8.count
             guard bytes <= EncryptedProfileBackup.maximumPlaintextBytes else { throw ProfileBackupFailure.limits }
-            if runtime { do { _ = try ProfileSafety.validate(value) } catch { throw ProfileBackupFailure.invalidContents } }
+            guard runtime else { return }
+            do { _ = try ProfileSafety.validate(value) }
+            catch {
+                guard historical else { throw ProfileBackupFailure.invalidContents }
+                // Repair can archive an incomplete version. Validate its syntax
+                // with file access disabled before accepting it as history.
+                do { _ = try ProfileMaterializer.prepare(text: value, directory: nil, fingerprint: "", requireAuthentication: false) }
+                catch is ProfileMaterialPrompt { }
+                catch { throw ProfileBackupFailure.invalidContents }
+            }
         }
         for entry in entries {
             try Task.checkCancellation()
@@ -67,7 +76,7 @@ public struct ProfileBackupSnapshot: Codable, Equatable, Sendable {
             try configuration(entry.source, runtime: false); try configuration(entry.runtime, runtime: true)
             for revision in entry.revisions {
                 guard revision.createdAt.timeIntervalSince1970.isFinite else { throw ProfileBackupFailure.invalidContents }
-                try configuration(revision.runtime, runtime: true)
+                try configuration(revision.runtime, runtime: true, historical: true)
                 if let source = revision.source { try configuration(source, runtime: false) }
             }
         }

@@ -14,7 +14,7 @@ enum ProfileBackupSelfTest {
         let model = AppModel(backgroundServiceDefaults: isolated, profileStoreRoot: root.appendingPathComponent("profiles"), libraryDefaults: isolated, smartDefaults: isolated)
         defer { model.smartConnection.stop(); model.quickAccess.shutdown() }
         let file = root.appendingPathComponent("fixture.ovpn")
-        try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE_CA\n</ca>\n".write(to: file, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: file, atomically: true, encoding: .utf8)
         await model.importFile(file); model.clearImportReport()
         guard let original = model.selected, model.canUseProfileBackup else { throw Failure.check }
         let controller = ProfileBackupController(model: model)

@@ -8,7 +8,7 @@ final class ProfileIndexRecoveryTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let source = root.appendingPathComponent("work.ovpn")
-        try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE CA\n</ca>\n".write(to: source, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(HealthCertificateFixture.pem)\n</ca>\nauth-user-pass\n".write(to: source, atomically: true, encoding: .utf8)
         let folder = root.appendingPathComponent("profiles")
         return (folder, source, ProfileStore(root: folder))
     }
@@ -52,7 +52,7 @@ final class ProfileIndexRecoveryTests: XCTestCase {
             XCTAssertEqual(mode?.intValue, 0o600)
         }
         let backup = try String(contentsOf: folder.appendingPathComponent("profiles.backup.json"), encoding: .utf8)
-        XCTAssertFalse(backup.contains("FAKE CA"))
+        XCTAssertFalse(backup.contains("-----BEGIN CERTIFICATE-----"))
     }
     func testMissingIndexRequiresExplicitRecoveryAndBlocksImport() async throws {
         let (folder, source, store) = try fixture()

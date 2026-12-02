@@ -230,7 +230,7 @@ final class ManagedTunnel {
             guardPolicy = policy
             reconnectContext = ReconnectContext(profile: originalProfile, profileID: profileID, attemptID: attemptID, mode: mode, username: username, password: password)
         }
-        try validated.text.write(to: configFile, atomically: true, encoding: .utf8)
+        try validated.engineText().write(to: configFile, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configFile.path)
         var options = ["--config", configFile.path]
         options += OpenVPNCommand.latencyArguments(for: validated.text)
@@ -290,7 +290,7 @@ final class ManagedTunnel {
         task.terminationHandler = { [weak self, weak task] _ in
             self?.queue.async { [weak self] in
                 guard let self, let task, self.process === task else { return }
-                self.handleUnexpectedExit()
+                self.handleUnexpectedExit(output: startupOutput)
             }
         }
         activeMode = mode
@@ -334,6 +334,19 @@ final class ManagedTunnel {
                     self.message = self.lastError ?? "Authentication failed"
                 }
             }
+            socket.onPrivateKeyFailure = { [weak self, weak socket] in
+                self?.queue.async { [weak self] in
+                    guard let self, let socket, self.management === socket else { return }
+                    self.stop()
+                    self.failureCode = .certificate
+                    self.eventStore.append(.certificate)
+                    if self.state != .failed {
+                        self.lastError = DiagnosticCode.certificate.summary
+                        self.state = .failed
+                        self.message = DiagnosticCode.certificate.summary
+                    }
+                }
+            }
             socket.onUnsupportedChallenge = { [weak self, weak socket] in
                 self?.queue.async { [weak self] in
                     guard let self, let socket, self.management === socket else { return }
@@ -350,7 +363,7 @@ final class ManagedTunnel {
                     // Bind the socket before comparing identities so a stale
                     // EOF cannot overwrite an explicit successful disconnect.
                     guard let self, let socket, self.management === socket else { return }
-                    self.handleUnexpectedExit()
+                    self.handleUnexpectedExit(output: startupOutput)
                 }
             }
             socket.onTraffic = { [weak self, weak socket] sample in
@@ -362,7 +375,7 @@ final class ManagedTunnel {
             socket.onState = { [weak self, weak socket] snapshot in
                 self?.queue.async { [weak self] in
                     guard let self, let socket, self.management === socket else { return }
-                    self.handle(snapshot)
+                    self.handle(snapshot, output: startupOutput)
                 }
             }
             management = socket
@@ -391,17 +404,20 @@ final class ManagedTunnel {
             throw error
         }
     }
-    private func handleUnexpectedExit() {
+    private func handleUnexpectedExit(output: OpenVPNStartupOutput) {
         if let process, processExit.isWaiting(for: process) {
             processExit.didExit(process); return
         }
         // EOF and Process.terminationHandler may arrive in either order.
         // Both must offer a guarded retry before stop() clears its context.
         // Cleanup retires both identities, making the other callback stale.
-        if state != .stopping && state != .failed, scheduleGuardedReconnect() { return }
         if state != .stopping && state != .failed {
-            eventStore.append(.unexpectedExit)
-            lastError = lastError ?? "OpenVPN 意外退出，请查看诊断报告。"
+            let outputCode = process?.isRunning == false ? output.failureAfterExit() : nil
+            let code = failureCode == .certificate || outputCode == .certificate ? .certificate : failureCode ?? outputCode ?? .unexpectedExit
+            if code != .certificate && code != .configuration && scheduleGuardedReconnect() { return }
+            failureCode = code
+            eventStore.append(code)
+            lastError = lastError ?? code.summary
         }
         let failure = lastError
         stop { [weak self] in
@@ -479,12 +495,13 @@ final class ManagedTunnel {
         timer.schedule(deadline: .now() + .nanoseconds(Int(remaining)))
         timer.setEventHandler { [weak self] in
             guard let self, self.state != .connected else { return }
-            self.eventStore.append(.timeout)
-            self.failureCode = .timeout
+            let code: DiagnosticCode = self.failureCode == .certificate ? .certificate : .timeout
+            self.eventStore.append(code)
+            self.failureCode = code
             self.stop()
-            self.lastError = DiagnosticCode.timeout.summary
+            self.lastError = code.summary
             self.state = .failed
-            self.message = DiagnosticCode.timeout.summary
+            self.message = code.summary
         }
         attemptTimer = timer; timer.resume()
     }
@@ -506,7 +523,10 @@ final class ManagedTunnel {
                 failureCode = .dns; eventStore.append(.dns)
                 return
             }
-            if let code = OpenVPNLogClassifier.classify(line) { eventStore.append(code); failureCode = code }
+            if let code = OpenVPNLogClassifier.classify(line) {
+                eventStore.append(code)
+                if failureCode != .certificate || code == .certificate { failureCode = code }
+            }
         }
     }
 
@@ -522,7 +542,7 @@ final class ManagedTunnel {
         }
     }
 
-    private func handle(_ snapshot: TunnelSnapshot) {
+    private func handle(_ snapshot: TunnelSnapshot, output: OpenVPNStartupOutput) {
         if snapshot.state == .failed {
             let failure = "VPN authentication failed: \(snapshot.message)"
             stop()
@@ -533,12 +553,14 @@ final class ManagedTunnel {
         }
         if snapshot.state == .reconnecting,
            (TunnelReconnectPolicy.action(for: activeMode) == .stopAndRestoreOnlyAfterExit || !preferences.reconnectOriginal) {
-            if scheduleGuardedReconnect() { return }
+            let certificateFailed = failureCode == .certificate
+            if !certificateFailed && scheduleGuardedReconnect() { return }
             // Releasing route ownership while OpenVPN is still reconnecting
             // silently creates a path back to the physical network. Guarded
             // retries require a verified active owner and explicit opt-in.
             stop()
-            lastError = "OpenVPN lost its connection. Managed VPN stopped instead of reconnecting with unprotected routing."
+            lastError = certificateFailed ? DiagnosticCode.certificate.summary :
+                "OpenVPN lost its connection. Managed VPN stopped instead of reconnecting with unprotected routing."
             state = .failed
             message = lastError!
             return
@@ -546,6 +568,7 @@ final class ManagedTunnel {
         state = snapshot.state
         message = snapshot.message
         if snapshot.state == .connected {
+            output.resetFailure()
             performance?.record(.negotiation)
             do {
                 guard let localIP = snapshot.localTunnelIPv4 ?? snapshot.localTunnelIPv6,

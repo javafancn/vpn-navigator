@@ -1,4 +1,5 @@
 """Real TLS authentication fixtures, invoked only by test-tls-loopback.py."""
+import base64
 import json
 from pathlib import Path
 import secrets
@@ -36,6 +37,16 @@ def exercise_auth(folder, profile, ssl, probe, run, start_server, stop_server, c
     ssl('pkey', '-in', folder / 'client.key', '-aes-256-cbc', '-passout', 'file:' + str(passfile), '-out', encrypted)
     encrypted.chmod(0o600)
     encrypted_profile = profile.replace((folder / 'client.key').read_text(), encrypted.read_text())
+    bundle = folder / 'client.p12'
+    ssl('pkcs12', '-export', '-in', folder / 'client.crt', '-inkey', folder / 'client.key',
+        '-certfile', folder / 'ca.crt', '-passout', 'file:' + str(passfile), '-out', bundle)
+    bundle.chmod(0o600)
+    bundle_profile = profile
+    for tag, name in [('ca', 'ca.crt'), ('cert', 'client.crt'), ('key', 'client.key')]:
+        bundle_profile = bundle_profile.replace(f'<{tag}>\n' + (folder / name).read_text() + f'</{tag}>\n', '')
+    # Exercise the legacy single-line form at the helper's normal entry point.
+    encoded_bundle = base64.b64encode(bundle.read_bytes()).decode('ascii')
+    bundle_profile += f'<pkcs12>\n{encoded_bundle}\n</pkcs12>\n'
     hook = Path(__file__).with_name('verify-auth.py').resolve()
     # OpenVPN parses a command twice: config option, then script argv.
     command = ' '.join(json.dumps(str(path)) for path in [sys.executable, hook, settings])
@@ -45,13 +56,14 @@ def exercise_auth(folder, profile, ssl, probe, run, start_server, stop_server, c
     start_server()
 
     def exercise(name, username='plain', text=profile, factors=None, outcome='connected', supplied=password,
-                 server_event=None, accepted=None):
+                 server_event=None, accepted=None, failure_code=None):
         path = folder / 'auth-profile.ovpn'
         path.write_text(text + '\nauth-user-pass\n')
         path.chmod(0o600)
         case = folder / 'scenario.json'
         case.write_text(json.dumps({'name': name, 'profilePath': str(path), 'username': username,
-                                    'password': supplied, 'outcome': outcome, 'factors': factors or [], 'forbidden': forbidden}))
+                                    'password': supplied, 'outcome': outcome, 'factors': factors or [],
+                                    'failureCode': failure_code, 'forbidden': forbidden}))
         case.chmod(0o600)
         before = events.read_text().splitlines() if events.exists() else []
         result = run([probe, '--scenario', case], ok=False, timeout=75)
@@ -69,6 +81,10 @@ def exercise_auth(folder, profile, ssl, probe, run, start_server, stop_server, c
     exercise('encrypted private key', text=encrypted_profile, factors=[{'kind': 'privateKey', 'response': unlock}], server_event='plain', accepted=True)
     exercise('wrong private key password', text=encrypted_profile, factors=[{'kind': 'privateKey', 'response': wrong}], outcome='failed')
     exercise('cancel private key prompt', text=encrypted_profile, factors=[{'kind': 'privateKey', 'response': ''}], outcome='cancelled')
+    exercise('encrypted PKCS#12 with bundled CA', text=bundle_profile,
+             factors=[{'kind': 'privateKey', 'response': unlock}], server_event='plain', accepted=True)
+    exercise('wrong PKCS#12 passphrase', text=bundle_profile, factors=[{'kind': 'privateKey', 'response': wrong}],
+             outcome='failed', failure_code='certificate')
     for flag in range(4):
         form = 'concat' if flag & 2 else 'scrv1'
         text = profile + '\nstatic-challenge "CI token" ' + str(flag & 1) + ' ' + form + '\n'

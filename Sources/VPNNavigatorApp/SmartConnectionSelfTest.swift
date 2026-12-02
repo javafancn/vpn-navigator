@@ -15,7 +15,7 @@ enum SmartConnectionSelfTest {
                              libraryDefaults: isolated, smartDefaults: isolated)
         defer { model.smartConnection.stop(); model.quickAccess.shutdown() }
         let source = root.appendingPathComponent("fixture.ovpn")
-        try "client\ndev tun\nremote fixture.example 1194\n<ca>\nFAKE\n</ca>\n".write(to: source, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example 1194\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: source, atomically: true, encoding: .utf8)
         await model.importFile(source); model.clearImportReport()
         guard let profile = model.selected else { throw Failure.check }
         let smart = model.smartConnection

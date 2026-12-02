@@ -14,7 +14,7 @@ enum ConnectionHistorySelfTest {
         let model = AppModel(backgroundServiceDefaults: defaults, profileStoreRoot: root.appendingPathComponent("profiles"), libraryDefaults: defaults, smartDefaults: defaults)
         defer { model.profileHealth.stop(); model.smartConnection.stop(); model.quickAccess.shutdown() }
         let file = root.appendingPathComponent("fixture.ovpn")
-        try "client\ndev tun\nremote fixture.example\n<ca>\nSYNTHETIC_CA\n</ca>\n".write(to: file, atomically: true, encoding: .utf8)
+        try "client\ndev tun\nremote fixture.example\n<ca>\n\(ProfileTransferSelfTest.ca)\n</ca>\nauth-user-pass\n".write(to: file, atomically: true, encoding: .utf8)
         await model.importFile(file); model.clearImportReport()
         guard let profile = model.selected else { throw Failure.check }
         let history = model.connectionHistory; await history.start()

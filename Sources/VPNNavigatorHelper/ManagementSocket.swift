@@ -17,6 +17,7 @@ final class ManagementSocket {
     var onExit: (() -> Void)?
     var onUnsupportedChallenge: (() -> Void)?
     var onAuthenticationFailure: (() -> Void)?
+    var onPrivateKeyFailure: (() -> Void)?
 
     func setCredentials(username: String, password: String) {
         ioLock.lock(); defer { ioLock.unlock() }
@@ -118,6 +119,7 @@ final class ManagementSocket {
                 catch { onUnsupportedChallenge?(); close(); return false }
             case .challenge(let challenge): onChallenge?(challenge)
             case .failed: onAuthenticationFailure?(); close(); return false
+            case .privateKeyFailed: onPrivateKeyFailure?(); close(); return false
             case .unsupported: onUnsupportedChallenge?(); close(); return false
             }
         }

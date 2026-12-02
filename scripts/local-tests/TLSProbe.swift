@@ -59,6 +59,7 @@ struct Scenario: Decodable {
     let username: String
     let password: String
     let outcome: String
+    let failureCode: String?
     let factors: [Factor]
     let forbidden: [String]
 }
@@ -102,7 +103,9 @@ func scenario(_ test: Scenario) async -> Bool {
         }
         if state == "connected" || state == "failed" {
             // Healthy owned journals are not abandoned recovery evidence.
-            matched = state == test.outcome && report["networkRecoveryRequired"] as? Bool == false &&
+            matched = state == test.outcome &&
+                (test.failureCode == nil || report["failureCode"] as? String == test.failureCode) &&
+                report["networkRecoveryRequired"] as? Bool == false &&
                 report["firewallRecoveryRequired"] as? Bool == false
             break
         }

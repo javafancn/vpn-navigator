@@ -37,13 +37,13 @@ final class ProfileHealthTests: XCTestCase {
         }
     }
     func testDuplicateCertificatesAndClientRole() {
-        let config = fixture.replacingOccurrences(of: HealthCertificateFixture.pem, with: HealthCertificateFixture.pem + "\n" + HealthCertificateFixture.pem) + "<cert>\n" + HealthCertificateFixture.pem + "\n</cert>\n<key>\nSYNTHETIC\n</key>\n"
+        let config = fixture.replacingOccurrences(of: HealthCertificateFixture.pem, with: HealthCertificateFixture.pem + "\n" + HealthCertificateFixture.pem) + "<cert>\n" + HealthCertificateFixture.pem + "\n</cert>\n<key>\n" + HealthCertificateFixture.keyEnvelope + "\n</key>\n"
         let report = ProfileHealth.inspect(runtime: config, now: start.addingTimeInterval(100))
         XCTAssertEqual(report.certificates.count, 2); XCTAssertTrue(report.certificates.contains { $0.role == .client })
     }
     func testMissingClientKeyAndEncryptedPKCS12AreExplicit() {
         let report = ProfileHealth.inspect(runtime: fixture + "<cert>\n" + HealthCertificateFixture.pem + "\n</cert>\n", now: start)
-        XCTAssertTrue(report.issues.contains { $0.id == "missing-key" })
+        XCTAssertTrue(report.issues.contains { $0.id == "materials" })
         let container = ProfileHealth.inspect(runtime: fixture + "<pkcs12>\nDUMMY\n</pkcs12>\n", now: start)
         XCTAssertTrue(container.issues.contains { $0.id == "pkcs12" })
     }

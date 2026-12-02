@@ -22,8 +22,9 @@ with tempfile.TemporaryDirectory(prefix='vpnnav-profile-checks-') as work:
                     '-keyout', str(folder / 'key.pem'), '-out', str(folder / 'cert.pem')],
                    check=True, capture_output=True, timeout=20)
     aes, rc2 = 'AES-256-CBC', 'PBE-SHA1-RC2-40'
-    version = subprocess.check_output(['openssl', 'version'], text=True, timeout=10)
-    legacy = ['-legacy'] if version.startswith('OpenSSL 3.') else []
+    help_result = subprocess.run(['openssl', 'pkcs12', '-help'], text=True, capture_output=True, timeout=10)
+    legacy = ['-legacy'] if any(line.split()[:1] == ['-legacy']
+                               for line in (help_result.stdout + help_result.stderr).splitlines()) else []
     for name, key_pbe, cert_pbe in [('bundle.p12', aes, aes), ('legacy-cert.p12', aes, rc2), ('legacy-key.p12', rc2, aes)]:
         subprocess.run(['openssl', 'pkcs12', '-export', *(legacy if rc2 in (key_pbe, cert_pbe) else []),
                         '-inkey', str(folder / 'key.pem'), '-in', str(folder / 'cert.pem'),

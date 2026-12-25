@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import VPNNavigatorCore
 
 /// The real scene closes/reopens while a synthetic in-memory session remains
@@ -19,26 +20,33 @@ enum StatusBarSelfTest {
         model.applyVerifiedSessionReport(.init(state: .connected, message: "synthetic, no VPN", activeProfileID: profile.id,
             receivedBytes: 1_000, sentBytes: 100, attemptID: attempt, networkRecoveryRequired: false, routingMode: .original))
         guard model.connected, !model.canQuit, model.menuTraffic.current() == nil else { throw Failure.check("session fixture") }
-        let label = AppBranding.statusLabel(download: "999 MB/s", upload: "1.2 KB/s")
-        guard label.isTemplate, label.size == NSSize(width: 84, height: 22),
-              AppBranding.statusLabel(download: "999 MB/s", upload: "1.2 KB/s") === label,
-              let bitmap = label.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)), bitmap.pixelsWide >= 84 else { throw Failure.check("template label raster") }
+        let label = AppBranding.statusLabel(mark: .connected, download: "999 MB/s", upload: "1.2 KB/s", showsTraffic: true)
+        guard label.isTemplate, label.size == NSSize(width: 76, height: 22),
+              AppBranding.statusLabel(mark: .connected, download: "999 MB/s", upload: "1.2 KB/s", showsTraffic: true) === label,
+              let bitmap = label.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)), bitmap.pixelsWide >= 76 else { throw Failure.check("template label raster") }
         for rates in [("—", "—"), ("0 B/s", "0 B/s"), ("999 MB/s", "18.4 EB/s")] {
-            let image = AppBranding.statusLabel(download: rates.0, upload: rates.1)
+            let image = AppBranding.statusLabel(mark: .connected, download: rates.0, upload: rates.1, showsTraffic: true)
             guard let raster = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)) else { throw Failure.check("throughput raster") }
-            let scale = Double(raster.pixelsWide) / 84
+            let scale = Double(raster.pixelsWide) / 76
             for half in [0, 1] {
                 var ink = 0
                 for y in Int(Double(half * 11 + 1) * scale)..<Int(Double(half * 11 + 10) * scale) {
-                    for x in Int(34 * scale)..<Int(82 * scale) {
+                    for x in Int(29 * scale)..<Int(75 * scale) {
                         if (raster.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { ink += 1 }
                     }
                 }
                 guard ink > 3 else { throw Failure.check("rate value missing or clipped") }
             }
         }
-        let idleLabel = AppBranding.statusLabel(download: "—", upload: "—", showsTraffic: false)
-        guard idleLabel.size == NSSize(width: 22, height: 22), idleLabel.isTemplate else { throw Failure.check("idle status item keeps a standard icon width") }
+        let marks: [AppBranding.Mark] = [.idle, .connecting(0), .connecting(6), .connected]
+        var images = Set<Data>()
+        for mark in marks {
+            let image = AppBranding.statusLabel(mark: mark, showsTraffic: mark != .connected)
+            guard image.size == NSSize(width: 16, height: 22), image.isTemplate,
+                  let data = image.tiffRepresentation, images.insert(data).inserted else {
+                throw Failure.check("compact status states and animation")
+            }
+        }
         try await verifyMenuTracking(model: model, profile: profile, attempt: attempt)
         try await verifyMainMenuStability(model: model, profile: profile, attempt: attempt)
         if Bundle.main.bundleURL.pathExtension == "app" {
@@ -51,14 +59,14 @@ enum StatusBarSelfTest {
                 bytesPerRow: 0, bitsPerPixel: 0), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { throw Failure.check("brand raster context") }
             NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = context
             context.cgContext.clear(NSRect(x: 0, y: 0, width: 180, height: 180))
-            AppBranding.statusIcon.draw(in: NSRect(x: 0, y: 0, width: 180, height: 180))
+            AppBranding.statusLabel(mark: .idle).draw(in: NSRect(x: 10, y: -20, width: 160, height: 220))
             NSGraphicsContext.restoreGraphicsState()
             for pixel in 0..<180 {
                 for (x, y) in [(pixel, 0), (pixel, 179), (0, pixel), (179, pixel)] {
                     guard (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 1) < 0.01 else { throw Failure.check("status mark clipped or opaque at edge") }
                 }
             }
-            guard (bitmap.colorAt(x: 120, y: 70)?.alphaComponent ?? 0) > 0.5 else { throw Failure.check("status mark is empty") }
+            guard (bitmap.colorAt(x: 90, y: 95)?.alphaComponent ?? 0) > 0.5 else { throw Failure.check("status mark is empty") }
         }
         for _ in 0..<2 {
             model.quickAccess.openMainWindow()
@@ -173,6 +181,11 @@ enum StatusBarSelfTest {
         defer { controller.shutdown() }
         let menu = controller.menu
         controller.menuNeedsUpdate(menu)
+        guard let host = menu.items.first?.view as? NSHostingView<StatusMenuPanel>,
+              host.frame.width == 278, host.frame.height > 170, host.rootView.connected,
+              host.rootView.profile == profile.name,
+              menu.items.contains(where: { $0.keyEquivalent == "p" && $0.keyEquivalentModifierMask == [.command, .shift] }),
+              menu.items.contains(where: { $0.keyEquivalent == "q" }) else { throw Failure.check("status panel and shortcuts") }
         let originalItems = menu.items
         let originalTitles = originalItems.map(\.title)
         guard let routing = menu.item(withTitle: L10n.text("路由模式"))?.submenu,
@@ -212,7 +225,7 @@ enum StatusBarSelfTest {
         guard let connection = menu.item(withTitle: L10n.text("VPN 连接")), connection.state == .on else {
             throw Failure.check("tracking snapshot remains stable")
         }
-        menu.performActionForItem(at: menu.index(of: connection))
+        host.rootView.toggle()
         try await settle()
         guard !model.connected, !model.connecting, !model.busy else { throw Failure.check("stale toggle started a connection") }
         controller.menuDidClose(menu)

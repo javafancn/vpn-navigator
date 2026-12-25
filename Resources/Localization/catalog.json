@@ -1660,6 +1660,16 @@
     "en": "Save username and password in this Mac's Keychain"
   },
   {
+    "key": "在菜单栏显示实时网速",
+    "zh": "在菜单栏显示实时网速",
+    "en": "Show live network speed in the menu bar"
+  },
+  {
+    "key": "在菜单栏显示当前实时上传与下载速率",
+    "zh": "在菜单栏显示当前实时上传与下载速率",
+    "en": "Show current live upload and download rates in the menu bar"
+  },
+  {
     "key": "在路由与规则中更新或导入可信规则文件。",
     "zh": "在路由与规则中更新或导入可信规则文件。",
     "en": "Update or import trusted rules in Routing & Rules."

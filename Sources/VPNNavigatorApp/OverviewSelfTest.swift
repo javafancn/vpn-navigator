@@ -22,16 +22,26 @@ enum OverviewSelfTest {
         guard model.killSwitch else { throw Failure.check }
         let attempt = UUID(), now = Date(), uptime = ProcessInfo.processInfo.systemUptime
         let span = min(60, max(1, Int(uptime)))
+        var previousFrame: OverviewSample?
         for i in 0...span {
             model.applyVerifiedSessionReport(.init(state: .connected, message: "fixture, no VPN", activeProfileID: profile.id,
                 receivedBytes: UInt64(i * 1_000), sentBytes: UInt64(i * 100), attemptID: attempt,
                 networkRecoveryRequired: false, routingMode: .original, ipStack: .dual),
                 at: now.addingTimeInterval(Double(i - span)), uptime: uptime + Double(i - span))
+            if i == span - 1 {
+                previousFrame = OverviewSample(model: model, now: now.addingTimeInterval(-1), uptime: uptime - 1)
+            }
         }
         guard model.overviewConnectionVerified(at: now, uptime: uptime), model.activeRoutingMode == .original,
               model.selected?.mode == .fullVPN, model.activeIPStack == .dual, !model.firewallActive,
               !model.canEditOverviewProtection, model.menuTraffic.samples.count == span,
               model.menuTraffic.observedConnectedSeconds == Double(span) else { throw Failure.check }
+        let current = OverviewSample(model: model, now: now, uptime: uptime)
+        let expired = OverviewSample(model: model, now: now.addingTimeInterval(6), uptime: uptime + 6)
+        guard let previousFrame, previousFrame.verified, previousFrame.duration == span - 1,
+              previousFrame.points.count == span - 1, previousFrame.traffic?.receivedBytes == UInt64(span - 1) * 1_000,
+              current.verified, current.speed != nil, current.points.last?.uptime == uptime,
+              !expired.verified, expired.speed == nil, expired.points.isEmpty, expired.traffic == nil else { throw Failure.check }
         model.setOverviewProtection(false)
         guard model.killSwitch, !model.overviewConnectionVerified(at: now.addingTimeInterval(6), uptime: uptime + 6) else { throw Failure.check }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)

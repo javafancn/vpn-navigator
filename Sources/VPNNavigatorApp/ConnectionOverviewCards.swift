@@ -1,16 +1,38 @@
 import SwiftUI
 import VPNNavigatorCore
 
+/// 同一帧的采样和校验时间必须成对读取，避免用旧时钟校验新样本。
+struct OverviewSample {
+    let uptime: Double
+    let traffic: TunnelTraffic?
+    let speed: TunnelSpeed?
+    let points: [TunnelSpeedPoint]
+    let verified: Bool
+    let duration: Int
+
+    @MainActor
+    init(model: AppModel, now: Date = Date(), uptime: Double = ProcessInfo.processInfo.systemUptime) {
+        self.uptime = uptime
+        let tracker = model.menuTraffic
+        let fresh = model.connected && tracker.isFresh(at: now, uptime: uptime)
+        traffic = fresh ? model.traffic : nil
+        speed = fresh ? tracker.current(at: now, uptime: uptime) : nil
+        points = fresh ? tracker.visibleSamples(at: now, uptime: uptime) : []
+        verified = model.overviewConnectionVerified(at: now, uptime: uptime)
+        duration = Int(tracker.observedConnectedSeconds)
+    }
+}
+
 /// Both cards use the same verified sampling source as the menu bar. The
 /// clock only refreshes presentation/expiry; it never starts a network probe.
 struct ConnectionOverviewCards: View {
     @EnvironmentObject private var model: AppModel
     var body: some View {
         TimelineView(.animation(minimumInterval: 1, paused: !model.connected)) { _ in
-            let now = Date(), uptime = ProcessInfo.processInfo.systemUptime
+            let sample = OverviewSample(model: model)
             HStack(spacing: 12) {
-                LiveTrafficCard(now: now, uptime: uptime)
-                ConnectionProtectionCard(now: now, uptime: uptime)
+                LiveTrafficCard(sample: sample)
+                ConnectionProtectionCard(sample: sample)
             }
         }
     }
@@ -18,13 +40,9 @@ struct ConnectionOverviewCards: View {
 
 private struct LiveTrafficCard: View {
     @EnvironmentObject private var model: AppModel
-    let now: Date
-    let uptime: Double
-    private var fresh: Bool { model.connected && model.menuTraffic.isFresh(at: now, uptime: uptime) }
-    private var speed: TunnelSpeed? { fresh ? model.menuTraffic.current(at: now, uptime: uptime) : nil }
-    private var points: [TunnelSpeedPoint] { fresh ? model.menuTraffic.visibleSamples(at: now, uptime: uptime) : [] }
+    let sample: OverviewSample
     private func bytes(_ count: UInt64?) -> String {
-        guard fresh, let count else { return "—" }
+        guard let count else { return "—" }
         return ByteCountFormatter.string(fromByteCount: Int64(clamping: count), countStyle: .file)
     }
     var body: some View {
@@ -36,10 +54,10 @@ private struct LiveTrafficCard: View {
                 Text(L10n.text("最近 60 秒")).font(.system(size: 10)).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-                rate(L10n.text("下载"), value: speed?.receivedPerSecond, color: GlassPalette.blue, symbol: "arrow.down")
-                rate(L10n.text("上传"), value: speed?.sentPerSecond, color: .teal, symbol: "arrow.up")
+                rate(L10n.text("下载"), value: sample.speed?.receivedPerSecond, color: GlassPalette.blue, symbol: "arrow.down")
+                rate(L10n.text("上传"), value: sample.speed?.sentPerSecond, color: .teal, symbol: "arrow.up")
             }
-            TrafficRatePlot(points: points, uptime: uptime,
+            TrafficRatePlot(points: sample.points, uptime: sample.uptime,
                 placeholder: model.connected ? L10n.text("等待有效采样") : model.connecting ? L10n.text("连接后开始采样") : L10n.text("等待连接"))
                 .frame(height: 68)
             HStack {
@@ -48,9 +66,9 @@ private struct LiveTrafficCard: View {
                 .padding(.leading, 48)
             Divider().opacity(0.2)
             HStack(spacing: 8) {
-                Text(L10n.text("累计接收") + " " + bytes(model.traffic?.receivedBytes))
+                Text(L10n.text("累计接收") + " " + bytes(sample.traffic?.receivedBytes))
                 Spacer(minLength: 2)
-                Text(L10n.text("累计发送") + " " + bytes(model.traffic?.sentBytes))
+                Text(L10n.text("累计发送") + " " + bytes(sample.traffic?.sentBytes))
             }.font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading).frame(height: 200, alignment: .topLeading)
@@ -132,9 +150,8 @@ private struct TrafficRatePlot: View {
 
 private struct ConnectionProtectionCard: View {
     @EnvironmentObject private var model: AppModel
-    let now: Date
-    let uptime: Double
-    private var verified: Bool { model.overviewConnectionVerified(at: now, uptime: uptime) }
+    let sample: OverviewSample
+    private var verified: Bool { sample.verified }
     private var recovery: Bool { model.overviewRecoveryNeeded }
     private var statusColor: Color { recovery || model.sessionState == .failed ? .orange : verified ? .green : model.connecting || model.routingModeSwitching ? GlassPalette.blue : .secondary }
     private var status: String {
@@ -146,7 +163,7 @@ private struct ConnectionProtectionCard: View {
     }
     private var duration: String {
         guard verified else { return "—" }
-        let seconds = Int(model.menuTraffic.observedConnectedSeconds)
+        let seconds = sample.duration
         return String(format: "%02d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60)
     }
     private var protection: String {

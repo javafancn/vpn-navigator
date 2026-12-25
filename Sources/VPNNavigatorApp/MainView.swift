@@ -792,6 +792,7 @@ private struct RoutingWorkspace: View {
 
 struct SystemSettingsPane: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage("showMenuBarSpeed") private var showMenuBarSpeed = false
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
@@ -812,6 +813,12 @@ struct SystemSettingsPane: View {
                 VStack(spacing: 0) {
                     settingsRow(L10n.text("界面语言"), subtitle: L10n.text("跟随系统、简体中文或 English；下次启动后生效"), symbol: "globe") {
                         Button(L10n.text("选择语言…")) { model.showingLanguageSettings = true }.buttonStyle(ReferenceSecondaryButton())
+                    }
+                    settingsRow(L10n.text("在菜单栏显示实时网速"), subtitle: L10n.text("在菜单栏显示当前实时上传与下载速率"), symbol: "speedometer") {
+                        Toggle("", isOn: $showMenuBarSpeed)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .accessibilityLabel(L10n.text("在菜单栏显示实时网速"))
                     }
                 }.glassCard(cornerRadius: 15)
                 settingsSection(L10n.text("系统与网络"))
